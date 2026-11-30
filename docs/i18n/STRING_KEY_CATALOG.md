@@ -2,8 +2,8 @@
 
 > **自动同步文档**：由 `python3 scripts/check_i18n.py --sync-doc` 直接根据 `app/src/main/res/values/strings.xml` 与 `app/src/main/res/values-zh/strings.xml` 生成，请勿手工修改本表以免漂移。规范细则见 [I18N_STANDARD.md](I18N_STANDARD.md)。
 
-- **基准语言（`values/strings.xml`）**：English（共 **906** 条 Key）
-- **已完整适配语种**：`en`（默认回退）、`zh`（简体中文，共 **906** 条 Key）
+- **基准语言（`values/strings.xml`）**：English（共 **959** 条 Key）
+- **已完整适配语种**：`en`（默认回退）、`zh`（简体中文，共 **959** 条 Key）
 
 ## 模块索引
 
@@ -16,7 +16,7 @@
 | `player_*` | 黑胶播放与输出 / Now Playing & Audio Output | 57 |
 | `lyrics_*` | 沉浸同步歌词 / Immersive Lyrics | 55 |
 | `usb_*` | USB DAC 诊断仪表 / USB DAC Diagnostics | 46 |
-| `settings_*` | 设置页 / Settings | 170 |
+| `settings_*` | 设置页 / Settings | 175 |
 | `pref_*` | 偏好枚举选项 / Preference Enums | 95 |
 | `playlist_*` | 歌单与离线下载 / Playlists & Downloads | 68 |
 | `subsonic_*` | Subsonic 媒体服务器 / Subsonic Server | 68 |
@@ -28,7 +28,7 @@
 | `notif_*` | 通知栏 / Notifications | 8 |
 | `toast_*` | 轻量提示 / Toasts | 32 |
 | `err_*` | 错误提示 / Error Messages | 72 |
-| 其他 | 未归类 / Other | 9 |
+| 其他 | 未归类 / Other | 57 |
 
 ---
 
@@ -342,7 +342,7 @@
 
 ---
 
-## `settings_*` — 设置页 / Settings（170 条）
+## `settings_*` — 设置页 / Settings（175 条）
 
 | Key | English (`values/`) | 简体中文 (`values-zh/`) | 占位符 |
 |---|---|---|---|
@@ -516,6 +516,11 @@
 | `settings_debug_crash_dialog_title` | Simulate a Test Crash? | 模拟一次测试崩溃？ | — |
 | `settings_debug_crash_dialog_msg` | Throws a test exception on the main thread to verify SonifyCrashHandler, :crash recovery page, 3s auto-restart, and sanitized report upload. | 将在主线程抛出测试异常以验证 SonifyCrashHandler 拦截、独立 :crash 进程恢复页、3 秒自动重启及脱敏日志保存/上报流程。 | — |
 | `settings_debug_crash_confirm` | Trigger Now | 立即模拟 | — |
+| `settings_group_backup` | Backup & Sync | 备份与同步 | — |
+| `settings_webdav_title` | WebDAV Cloud Backup | WebDAV 云备份 | — |
+| `settings_webdav_not_configured` | Sync settings, playlists & servers across devices | 跨设备同步设置、本地歌单与 Subsonic 配置 | — |
+| `settings_webdav_configured` | Configured (%1$s) · Tap to backup or restore | 已配置（%1$s）· 点击备份或恢复 | `%1$s` |
+| `settings_webdav_last_backup` | Last backup: %1$s | 上次备份：%1$s | `%1$s` |
 
 ---
 
@@ -1062,7 +1067,7 @@
 
 ---
 
-## `other_*` — 其他 / Other（9 条）
+## `other_*` — 其他 / Other（57 条）
 
 | Key | English (`values/`) | 简体中文 (`values-zh/`) | 占位符 |
 |---|---|---|---|
@@ -1075,3 +1080,51 @@
 | `audio_quality_tier_lossy` | Lossy | 有损音频 | — |
 | `audio_bit_depth_lossy_na` | N/A (Lossy) | 不适用（有损） | — |
 | `audio_spec_unknown` | -- | -- | — |
+| `webdav_sheet_title` | WebDAV Backup & Sync | WebDAV 云备份与同步 | — |
+| `webdav_sheet_subtitle` | Compatible with Jianguoyun, Nextcloud, NAS & Alist | 兼容坚果云、Nextcloud、NAS 与 Alist | — |
+| `webdav_preset_jianguoyun` | Jianguoyun | 坚果云 | — |
+| `webdav_preset_nextcloud` | Nextcloud | Nextcloud | — |
+| `webdav_preset_custom` | NAS / Custom | NAS / 自定义 | — |
+| `webdav_url_label` | WebDAV Server URL | WebDAV 服务器地址 | — |
+| `webdav_username_label` | Username | 用户名 | — |
+| `webdav_dir_label` | Remote Folder | 远端目录 | — |
+| `webdav_password_label` | Password / App Password | 密码 / 应用密码 | — |
+| `webdav_password_hint` | Enter WebDAV password (use App Password for Jianguoyun) | 输入密码（坚果云请填写专用应用密码） | — |
+| `webdav_password_saved_hint` | Encrypted in Keystore (leave blank to keep) | 已加密保存于硬件 Keystore（留空保持不变） | — |
+| `webdav_opt_playlists_title` | Include Local Playlists & Favorites | 包含本地歌单与收藏 | — |
+| `webdav_opt_playlists_sub` | Backup custom playlists and favorited tracks | 同步自建歌单与已收藏曲目列表 | — |
+| `webdav_opt_subsonic_title` | Include Subsonic Server List | 包含 Subsonic 服务器列表 | — |
+| `webdav_opt_subsonic_sub` | Passwords only included when backup encryption passphrase is set | 未设加密口令时绝不明文上传密码，加密备份时自动包含 | — |
+| `webdav_opt_auto_daily_title` | Daily Auto-Backup on Wi-Fi | Wi-Fi 下每日自动备份 | — |
+| `webdav_opt_auto_daily_sub` | Silently backup once every 24h when launching on Wi-Fi | 仅在 Wi-Fi 启动时静默备份（24 小时节流） | — |
+| `webdav_opt_self_signed_title` | Allow Self-Signed HTTPS Certificate | 允许自签名 HTTPS 证书 | — |
+| `webdav_opt_self_signed_sub` | Enable for home NAS servers using self-signed TLS | 适用于家庭 NAS 使用自签名 TLS 证书的场景 | — |
+| `webdav_passphrase_label` | Backup Encryption Passphrase (Optional) | 备份加密口令（可选） | — |
+| `webdav_passphrase_hint` | Leave blank for plain JSON; set to AES-256-GCM encrypt (incl. Subsonic passwords) | 留空则明文 JSON；填写后用 AES-256-GCM 端到端加密（含 Subsonic 密码） | — |
+| `webdav_btn_test` | Test | 测试连接 | — |
+| `webdav_btn_backup_now` | Backup Now | 立即备份 | — |
+| `webdav_btn_refresh` | Refresh | 刷新列表 | — |
+| `webdav_btn_restore` | Restore | 恢复 | — |
+| `webdav_snapshots_title` | Cloud Snapshots (%1$d) | 云端历史快照（%1$d） | `%1$d` |
+| `webdav_snapshots_empty` | No cloud backups found yet | 暂未发现云端备份快照 | — |
+| `webdav_restore_confirm_title` | Restore Configuration? | 确认恢复此配置？ | — |
+| `webdav_restore_confirm_msg` | Restore settings and data from \"%1$s\"? Current preferences will be overwritten (ear guard safety limits remain enforced). | 将从「%1$s」恢复应用设置与数据，当前配置将被覆盖（护耳安全音量上限仍会强制生效）。 | `%1$s` |
+| `webdav_restore_passphrase_label` | Enter Decryption Passphrase | 输入解密口令 | — |
+| `webdav_delete_confirm_title` | Delete Cloud Snapshot? | 删除云端快照？ | — |
+| `webdav_delete_confirm_msg` | Permanently delete \"%1$s\" from your WebDAV server? | 将从 WebDAV 服务器永久删除「%1$s」，是否继续？ | `%1$s` |
+| `webdav_test_ok` | Connection successful (%1$d ms) | 连接成功（延迟 %1$d ms） | `%1$d` |
+| `webdav_backup_success` | Backed up to %1$s | 备份成功：%1$s | `%1$s` |
+| `webdav_backup_failed` | Backup failed: %1$s | 备份失败：%1$s | `%1$s` |
+| `webdav_restore_success` | Restored settings (%1$d playlists, %2$d favorites, %3$d servers) | 恢复完成（歌单 %1$d 个、收藏 %2$d 首、服务器 %3$d 个） | `%1$d`, `%2$d`, `%3$d` |
+| `webdav_restore_failed` | Restore failed: %1$s | 恢复失败：%1$s | `%1$s` |
+| `webdav_list_failed` | Failed to list cloud snapshots: %1$s | 获取云端快照失败：%1$s | `%1$s` |
+| `webdav_delete_success` | Cloud snapshot deleted | 已删除云端快照 | — |
+| `webdav_delete_failed` | Delete failed: %1$s | 删除失败：%1$s | `%1$s` |
+| `webdav_err_invalid_config` | Please enter WebDAV server URL and username | 请先填写 WebDAV 服务器地址和用户名 | — |
+| `webdav_err_auth` | Authentication failed (HTTP 401/403) — check username or App Password | 认证失败（HTTP 401/403），请检查用户名或应用密码 | — |
+| `webdav_err_not_found` | Server URL not found (HTTP 404) | 服务器路径不存在（HTTP 404） | — |
+| `webdav_err_tls` | TLS certificate verification failed — enable self-signed certificate for home NAS | TLS 证书校验失败，若为家庭 NAS 请开启「允许自签名证书」 | — |
+| `webdav_err_network` | Network error: %1$s | 网络异常：%1$s | `%1$s` |
+| `webdav_err_server` | Server error (HTTP %1$d): %2$s | 服务端返回错误（HTTP %1$d）：%2$s | `%1$d`, `%2$s` |
+| `webdav_err_passphrase_required` | This snapshot is encrypted — please enter the backup passphrase | 该快照已加密，请输入备份加密口令 | — |
+| `webdav_err_wrong_passphrase` | Incorrect backup passphrase or corrupted snapshot | 解密口令错误或备份文件已损坏 | — |

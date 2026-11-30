@@ -96,6 +96,7 @@ import com.sonify.player.ui.components.CrashLogsSheet
 import com.sonify.player.ui.components.DownloadQueueSheet
 import com.sonify.player.ui.components.MiniPlayerBar
 import com.sonify.player.ui.components.OutputDeviceSheet
+import com.sonify.player.ui.components.WebDavBackupSheet
 import com.sonify.player.ui.components.PlaylistEditorDialog
 import com.sonify.player.ui.components.SubsonicAccountsSheet
 import com.sonify.player.ui.components.TrackActionSheet
@@ -277,6 +278,8 @@ private fun HiFiRootScreen(
     val wifiBlockedTracks by libraryVm.wifiOnlyBlockedTracks.collectAsState()
 
     val wifiTransferState by app.wifiTransferManager.state.collectAsState()
+    val webDavConfig by app.webDavBackupManager.config.collectAsState()
+    val webDavUiState by app.webDavBackupManager.state.collectAsState()
     val wifiUploadHistory by app.wifiTransferManager.history.collectAsState()
     val updateState by app.updateManager.state.collectAsState()
     val updateAvailableBadge by app.updateManager.availableBadge.collectAsState()
@@ -291,6 +294,7 @@ private fun HiFiRootScreen(
     var subsonicSheetInitialAdd by remember { mutableStateOf(false) }
     var showDownloadSheet by remember { mutableStateOf(false) }
     var showWifiTransferSheet by remember { mutableStateOf(false) }
+    var showWebDavSheet by remember { mutableStateOf(false) }
     var showCrashLogsSheet by remember { mutableStateOf(false) }
     var crashReportCount by remember { mutableStateOf(CrashReporter.listReports(context).size) }
     var hasStoragePermission by remember { mutableStateOf(checkStoragePermission(context)) }
@@ -365,6 +369,7 @@ private fun HiFiRootScreen(
             vm.startScan()
         }
         app.updateManager.onForegrounded()
+        app.webDavBackupManager.maybeRunDailyAutoBackup()
         app.analytics.trackAppLaunch(
             hasUsbDac = usbState.isConnected,
             localTrackCount = tracks.size,
@@ -712,6 +717,7 @@ private fun HiFiRootScreen(
                     downloadedCount = downloadedList.size,
                     downloadedTotalBytes = downloadedList.sumOf { it.fileSize.coerceAtLeast(0L) },
                     wifiTransferState = wifiTransferState,
+                    webDavConfig = webDavConfig,
                     nativeBuildTime = usbState.stats.buildTime,
                     updateAvailableBadge = updateAvailableBadge,
                     activeUpdateBaseUrl = app.updateManager.activeBaseUrl(),
@@ -727,6 +733,10 @@ private fun HiFiRootScreen(
                     },
                     onOpenDownloadManager = { showDownloadSheet = true },
                     onOpenWifiTransfer = { showWifiTransferSheet = true },
+                    onOpenWebDavBackup = {
+                        app.webDavBackupManager.clearTransientMessages()
+                        showWebDavSheet = true
+                    },
                     onCheckUpdate = { app.updateManager.checkForUpdates(manual = true) },
                     onOpenCrashLogs = {
                         crashReportCount = CrashReporter.listReports(context).size
@@ -930,6 +940,23 @@ private fun HiFiRootScreen(
     }
 
     // ==================== 各类全局 Sheet & Dialog ====================
+
+    if (showWebDavSheet) {
+        WebDavBackupSheet(
+            config = webDavConfig,
+            uiState = webDavUiState,
+            onTestConnection = { draft, pwd -> app.webDavBackupManager.testConnection(draft, pwd) },
+            onBackupNow = { draft, pwd, pass -> app.webDavBackupManager.backupNow(draft, pwd, pass) },
+            onRefreshSnapshots = { draft, pwd -> app.webDavBackupManager.refreshSnapshots(draft, pwd) },
+            onRestoreSnapshot = { entry, pass ->
+                app.webDavBackupManager.restoreSnapshot(entry, pass) {
+                    vm.rebindAudioRoute()
+                }
+            },
+            onDeleteSnapshot = { entry -> app.webDavBackupManager.deleteSnapshot(entry) },
+            onDismiss = { showWebDavSheet = false },
+        )
+    }
 
     if (showOutputSheet) {
         OutputDeviceSheet(

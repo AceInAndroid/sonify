@@ -318,6 +318,18 @@ class UserPreferences(private val context: Context) {
         val LAST_TRACK_PATH = stringPreferencesKey("last_track_path")
         val LAST_POSITION_MS = longPreferencesKey("last_position_ms")
 
+        // WebDAV 云备份配置
+        val WEBDAV_SERVER_URL = stringPreferencesKey("webdav_server_url")
+        val WEBDAV_USERNAME = stringPreferencesKey("webdav_username")
+        val WEBDAV_PASSWORD_ENC = stringPreferencesKey("webdav_password_enc")
+        val WEBDAV_REMOTE_DIR = stringPreferencesKey("webdav_remote_dir")
+        val WEBDAV_ALLOW_SELF_SIGNED = booleanPreferencesKey("webdav_allow_self_signed")
+        val WEBDAV_INCLUDE_PLAYLISTS = booleanPreferencesKey("webdav_include_playlists")
+        val WEBDAV_INCLUDE_SUBSONIC = booleanPreferencesKey("webdav_include_subsonic")
+        val WEBDAV_AUTO_WIFI_DAILY = booleanPreferencesKey("webdav_auto_wifi_daily")
+        val WEBDAV_LAST_BACKUP_AT = longPreferencesKey("webdav_last_backup_at")
+        val WEBDAV_LAST_BACKUP_FILE = stringPreferencesKey("webdav_last_backup_file")
+
         fun deviceVolKey(deviceKey: String) = intPreferencesKey("dev_vol_$deviceKey")
     }
 
@@ -790,6 +802,143 @@ class UserPreferences(private val context: Context) {
         context.dataStore.edit {
             it[Keys.LAST_TRACK_PATH] = trackPath
             it[Keys.LAST_POSITION_MS] = positionMs.coerceAtLeast(0L)
+        }
+    }
+
+    val webDavConfig: StateFlow<com.sonify.player.backup.WebDavConfig> = context.dataStore.data
+        .map { p ->
+            com.sonify.player.backup.WebDavConfig(
+                serverUrl = p[Keys.WEBDAV_SERVER_URL] ?: "",
+                username = p[Keys.WEBDAV_USERNAME] ?: "",
+                encryptedPassword = p[Keys.WEBDAV_PASSWORD_ENC] ?: "",
+                remoteDir = (p[Keys.WEBDAV_REMOTE_DIR] ?: "SonifyBackup").ifBlank { "SonifyBackup" },
+                allowSelfSignedTls = p[Keys.WEBDAV_ALLOW_SELF_SIGNED] ?: false,
+                includePlaylistsAndFavorites = p[Keys.WEBDAV_INCLUDE_PLAYLISTS] ?: true,
+                includeSubsonicServers = p[Keys.WEBDAV_INCLUDE_SUBSONIC] ?: true,
+                autoBackupWifiDaily = p[Keys.WEBDAV_AUTO_WIFI_DAILY] ?: false,
+                lastBackupAt = p[Keys.WEBDAV_LAST_BACKUP_AT] ?: 0L,
+                lastBackupFile = p[Keys.WEBDAV_LAST_BACKUP_FILE] ?: "",
+            )
+        }
+        .stateIn(scope, SharingStarted.Eagerly, com.sonify.player.backup.WebDavConfig())
+
+    suspend fun saveWebDavConfig(
+        serverUrl: String,
+        username: String,
+        plainPassword: String?,
+        remoteDir: String,
+        allowSelfSignedTls: Boolean,
+        includePlaylistsAndFavorites: Boolean,
+        includeSubsonicServers: Boolean,
+        autoBackupWifiDaily: Boolean,
+    ) {
+        val encrypted = when {
+            plainPassword == null -> null // 保持原密文不变
+            plainPassword.isEmpty() -> ""
+            else -> com.sonify.player.subsonic.CredentialCipher.encrypt(plainPassword)
+        }
+        context.dataStore.edit { p ->
+            p[Keys.WEBDAV_SERVER_URL] = serverUrl.trim()
+            p[Keys.WEBDAV_USERNAME] = username.trim()
+            if (encrypted != null) {
+                p[Keys.WEBDAV_PASSWORD_ENC] = encrypted
+            }
+            p[Keys.WEBDAV_REMOTE_DIR] = remoteDir.trim().trim('/').ifBlank { "SonifyBackup" }
+            p[Keys.WEBDAV_ALLOW_SELF_SIGNED] = allowSelfSignedTls
+            p[Keys.WEBDAV_INCLUDE_PLAYLISTS] = includePlaylistsAndFavorites
+            p[Keys.WEBDAV_INCLUDE_SUBSONIC] = includeSubsonicServers
+            p[Keys.WEBDAV_AUTO_WIFI_DAILY] = autoBackupWifiDaily
+        }
+    }
+
+    suspend fun recordWebDavBackupResult(timestampMs: Long, fileName: String) {
+        context.dataStore.edit { p ->
+            p[Keys.WEBDAV_LAST_BACKUP_AT] = timestampMs
+            p[Keys.WEBDAV_LAST_BACKUP_FILE] = fileName
+        }
+    }
+
+    /**
+     * 原子应用从 WebDAV 备份恢复的可迁移配置，同时保留本机设备标识与安全音量边界。
+     */
+    suspend fun applyRestoredSettings(s: AppSettings) {
+        val clampedMax = s.maxVolumeLimitPercent.coerceIn(10, 100)
+        val clampedSafe = s.safeStartupPercent.coerceIn(5, clampedMax)
+        context.dataStore.edit { p ->
+            p[Keys.USB_EXCLUSIVE] = s.usbExclusiveEnabled
+            p[Keys.SAMPLE_RATE_POLICY] = s.sampleRatePolicy.name
+            p[Keys.BIT_DEPTH_PREF] = s.bitDepthPref.name
+            p[Keys.BUFFER_SIZE_PREF] = s.bufferSizePref.name
+
+            p[Keys.VOLUME_MODE] = s.volumeMode.name
+            p[Keys.HEARING_PROTECTION] = s.hearingProtectionEnabled
+            p[Keys.MAX_VOLUME_LIMIT] = clampedMax
+            p[Keys.SAFE_RESET_ON_PLUG] = s.safeResetOnPlugEnabled
+            p[Keys.SAFE_STARTUP_PCT] = clampedSafe
+            p[Keys.VOLUME_STEP_PCT] = s.volumeStepPercent.coerceIn(1, 10)
+            // 安全原则：不把旧设备的大音量写到当前设备，钳位至安全起步音量
+            val currentVol = p[Keys.USB_VOLUME_PCT] ?: clampedSafe
+            p[Keys.USB_VOLUME_PCT] = currentVol.coerceAtMost(clampedMax)
+
+            p[Keys.FEEDBACK_CONTROL] = s.feedbackControlEnabled
+            p[Keys.RESET_ALT] = s.resetAltOnRateChange
+
+            p[Keys.AUDIO_FOCUS_POLICY] = s.audioFocusPolicy.name
+            p[Keys.GAPLESS] = s.gaplessEnabled
+            p[Keys.FADE] = s.fadeEnabled
+            p[Keys.PAUSE_ON_UNPLUG] = s.pauseOnUnplug
+            p[Keys.REMEMBER_POSITION] = s.rememberPosition
+
+            if (s.scanDirs.isNotEmpty()) {
+                p[Keys.SCAN_DIRS] = s.scanDirs.toSet()
+            }
+            p[Keys.IMPORT_MODE] = s.importMode.name
+            p[Keys.MIN_DURATION] = s.minDurationFilter.name
+
+            p[Keys.APP_LANGUAGE] = s.appLanguage.storageKey
+            p[Keys.COVER_STYLE] = s.coverStyle.name
+            p[Keys.DARK_CANVAS] = s.darkCanvasStyle.name
+            p[Keys.ACCENT_STYLE] = s.accentStyle.name
+            p[Keys.AMBIENT_BG] = s.ambientBackground
+            p[Keys.IMMERSIVE_MODE] = s.immersiveMusicMode
+            p[Keys.IMMERSIVE_SCOPE] = s.immersiveScope.name
+            p[Keys.IMMERSIVE_HIDE_STATUS] = s.immersiveHideStatusBar
+            p[Keys.IMMERSIVE_HIDE_NAV] = s.immersiveHideNavBar
+            p[Keys.IMMERSIVE_KEEP_SCREEN_ON] = s.immersiveKeepScreenOn
+
+            p[Keys.LYRICS_MINI_PREVIEW] = s.lyricsShowMiniPreview
+            p[Keys.LYRICS_AUTO_ONLINE] = s.lyricsAutoOnlineSearch
+            p[Keys.LYRICS_FONT_SIZE] = s.lyricsFontSize.name
+            p[Keys.LYRICS_FONT_SIZE_SP] = s.lyricsFontSizeSp.coerceIn(16, 32)
+            p[Keys.LYRICS_FONT_FAMILY] = s.lyricsFontFamily.name
+            p[Keys.LYRICS_HIGHLIGHT_STYLE] = s.lyricsHighlightStyle.name
+            p[Keys.LYRICS_BACKDROP_STYLE] = s.lyricsBackdropStyle.name
+            p[Keys.LYRICS_LINE_SPACING] = s.lyricsLineSpacing.name
+            p[Keys.LYRICS_ALIGNMENT] = s.lyricsAlignment.name
+            p[Keys.LYRICS_BOLD_ACTIVE] = s.lyricsBoldActive
+            p[Keys.LYRICS_SHOW_TRANSLATION] = s.lyricsShowTranslation
+            p[Keys.LYRICS_AUTO_HIDE_CONTROLS] = s.lyricsAutoHideControls
+
+            p[Keys.LOCKSCREEN_VINYL] = s.lockScreenVinylEnabled
+            p[Keys.NOTIF_SHOW_SPEC] = s.notifShowAudioSpec
+            p[Keys.WAKELOCK] = s.wakeLockEnabled
+
+            p[Keys.SUBSONIC_WIFI_QUALITY] = s.subsonicWifiQuality.name
+            p[Keys.SUBSONIC_CELLULAR_QUALITY] = s.subsonicCellularQuality.name
+            p[Keys.SUBSONIC_SCROBBLE] = s.subsonicScrobbleEnabled
+            p[Keys.DOWNLOAD_STORAGE_MODE] = s.downloadStorageMode.name
+            p[Keys.DOWNLOAD_QUALITY] = s.downloadQuality.name
+            p[Keys.DOWNLOAD_WIFI_ONLY] = s.downloadWifiOnly
+            p[Keys.LIBRARY_SONG_SORT_FIELD] = s.librarySongSortField
+            p[Keys.LIBRARY_SONG_SORT_ASC] = s.librarySongSortAscending
+
+            p[Keys.WIFI_TRANSFER_PORT] = s.wifiTransferPort.coerceIn(1024, 65535)
+            p[Keys.WIFI_TRANSFER_PIN_ENABLED] = s.wifiTransferPinEnabled
+            p[Keys.WIFI_TRANSFER_AUTO_SKIP_DUP] = s.wifiTransferAutoSkipDuplicate
+
+            p[Keys.AUTO_CHECK_UPDATE] = s.autoCheckUpdate
+            p[Keys.AUTO_UPLOAD_CRASH_LOGS] = s.autoUploadCrashLogs
+            p[Keys.ANALYTICS_ENABLED] = s.analyticsEnabled
         }
     }
 

@@ -1,0 +1,307 @@
+package com.sonify.player.backup
+
+import okhttp3.Credentials
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody
+import okhttp3.RequestBody.Companion.toRequestBody
+import java.io.IOException
+import java.net.URLDecoder
+import java.security.SecureRandom
+import java.security.cert.X509Certificate
+import java.text.SimpleDateFormat
+import java.util.Locale
+import java.util.TimeZone
+import java.util.concurrent.TimeUnit
+import javax.net.ssl.SSLContext
+import javax.net.ssl.SSLException
+import javax.net.ssl.TrustManager
+import javax.net.ssl.X509TrustManager
+
+/**
+ * 标准 RFC 4918 WebDAV 客户端（基于项目已有 OkHttp 4.12.0，零新增依赖）。
+ * 兼容坚果云、Nextcloud / OwnCloud、Synology / QNAP / 极空间 / 飞牛 NAS、Alist / OpenList 等服务。
+ */
+class WebDavClient {
+
+    private val defaultClient: OkHttpClient = OkHttpClient.Builder()
+        .connectTimeout(15, TimeUnit.SECONDS)
+        .readTimeout(30, TimeUnit.SECONDS)
+        .writeTimeout(30, TimeUnit.SECONDS)
+        .followRedirects(true)
+        .build()
+
+    private val trustAllClient: OkHttpClient by lazy {
+        val trustManager = object : X509TrustManager {
+            override fun checkClientTrusted(chain: Array<X509Certificate>?, authType: String?) = Unit
+            override fun checkServerTrusted(chain: Array<X509Certificate>?, authType: String?) = Unit
+            override fun getAcceptedIssuers(): Array<X509Certificate> = emptyArray()
+        }
+        val sslContext = SSLContext.getInstance("TLS").apply {
+            init(null, arrayOf<TrustManager>(trustManager), SecureRandom())
+        }
+        defaultClient.newBuilder()
+            .sslSocketFactory(sslContext.socketFactory, trustManager)
+            .hostnameVerifier { _, _ -> true }
+            .build()
+    }
+
+    private fun http(allowSelfSigned: Boolean): OkHttpClient =
+        if (allowSelfSigned) trustAllClient else defaultClient
+
+    private fun authHeader(username: String, password: String): String =
+        Credentials.basic(username, password, Charsets.UTF_8)
+
+    fun normalizeBaseUrl(raw: String): String {
+        val trimmed = raw.trim()
+            .replace('：', ':')
+            .replace('／', '/')
+            .replace('。', '.')
+        if (trimmed.isEmpty()) return ""
+        val withScheme = when {
+            trimmed.startsWith("http://", true) -> "http://" + trimmed.substring(7)
+            trimmed.startsWith("https://", true) -> "https://" + trimmed.substring(8)
+            else -> "https://$trimmed"
+        }
+        return if (withScheme.endsWith("/")) withScheme else "$withScheme/"
+    }
+
+    fun normalizeRemoteDir(raw: String): String =
+        raw.trim().trim('/').replace('\\', '/')
+
+    fun buildDirectoryUrl(baseUrl: String, remoteDir: String): String {
+        val base = normalizeBaseUrl(baseUrl)
+        val dir = normalizeRemoteDir(remoteDir)
+        return if (dir.isEmpty()) base else "$base$dir/"
+    }
+
+    fun testConnection(config: WebDavConfig, plainPassword: String): WebDavTestResult {
+        val base = normalizeBaseUrl(config.serverUrl)
+        if (base.isEmpty() || config.username.isBlank()) {
+            return WebDavTestResult(ok = false, errorKind = WebDavErrorKind.INVALID_CONFIG)
+        }
+        val start = System.currentTimeMillis()
+        val body = PROPFIND_BODY.toRequestBody(XML_MEDIA_TYPE)
+        val req = Request.Builder()
+            .url(base)
+            .header("Authorization", authHeader(config.username, plainPassword))
+            .header("Depth", "0")
+            .method("PROPFIND", body)
+            .build()
+
+        return try {
+            http(config.allowSelfSignedTls).newCall(req).execute().use { resp ->
+                val latency = System.currentTimeMillis() - start
+                when (resp.code) {
+                    200, 204, 207 -> WebDavTestResult(ok = true, httpCode = resp.code, latencyMs = latency)
+                    401, 403 -> WebDavTestResult(ok = false, httpCode = resp.code, latencyMs = latency, errorKind = WebDavErrorKind.AUTH_FAILED)
+                    404 -> WebDavTestResult(ok = false, httpCode = resp.code, latencyMs = latency, errorKind = WebDavErrorKind.NOT_FOUND)
+                    else -> WebDavTestResult(ok = false, httpCode = resp.code, latencyMs = latency, errorKind = WebDavErrorKind.SERVER_ERROR, detail = resp.message)
+                }
+            }
+        } catch (e: SSLException) {
+            WebDavTestResult(ok = false, errorKind = WebDavErrorKind.TLS_ERROR, detail = e.message.orEmpty())
+        } catch (e: Exception) {
+            WebDavTestResult(ok = false, errorKind = WebDavErrorKind.NETWORK_ERROR, detail = e.message.orEmpty())
+        }
+    }
+
+    /**
+     * 逐级创建远端目录（兼容 201 Created、405 Already Exists、301/200）。
+     */
+    fun ensureDirectory(config: WebDavConfig, plainPassword: String) {
+        val base = normalizeBaseUrl(config.serverUrl)
+        val dir = normalizeRemoteDir(config.remoteDir)
+        if (dir.isEmpty()) return
+
+        val segments = dir.split("/").filter { it.isNotBlank() }
+        var current = base
+        for (seg in segments) {
+            current = "$current$seg/"
+            val req = Request.Builder()
+                .url(current)
+                .header("Authorization", authHeader(config.username, plainPassword))
+                .method("MKCOL", EMPTY_BODY)
+                .build()
+            http(config.allowSelfSignedTls).newCall(req).execute().use { resp ->
+                if (resp.code !in setOf(200, 201, 204, 301, 302, 405)) {
+                    throw IOException("MKCOL $current failed: HTTP ${resp.code} ${resp.message}")
+                }
+            }
+        }
+    }
+
+    fun listBackups(config: WebDavConfig, plainPassword: String): List<RemoteBackupEntry> {
+        val dirUrl = buildDirectoryUrl(config.serverUrl, config.remoteDir)
+        val req = Request.Builder()
+            .url(dirUrl)
+            .header("Authorization", authHeader(config.username, plainPassword))
+            .header("Depth", "1")
+            .method("PROPFIND", PROPFIND_BODY.toRequestBody(XML_MEDIA_TYPE))
+            .build()
+
+        return http(config.allowSelfSignedTls).newCall(req).execute().use { resp ->
+            when (resp.code) {
+                404 -> emptyList()
+                200, 207 -> {
+                    val xml = resp.body?.string().orEmpty()
+                    WebDavXmlParser.parseBackupEntries(xml)
+                }
+                401, 403 -> throw IOException("WebDAV authentication failed (HTTP ${resp.code})")
+                else -> throw IOException("PROPFIND failed: HTTP ${resp.code} ${resp.message}")
+            }
+        }
+    }
+
+    fun uploadBackup(config: WebDavConfig, plainPassword: String, fileName: String, content: ByteArray) {
+        ensureDirectory(config, plainPassword)
+        val targetUrl = buildDirectoryUrl(config.serverUrl, config.remoteDir) + fileName
+        val req = Request.Builder()
+            .url(targetUrl)
+            .header("Authorization", authHeader(config.username, plainPassword))
+            .put(content.toRequestBody(JSON_MEDIA_TYPE))
+            .build()
+
+        http(config.allowSelfSignedTls).newCall(req).execute().use { resp ->
+            if (resp.code !in 200..299) {
+                throw IOException("PUT $fileName failed: HTTP ${resp.code} ${resp.message}")
+            }
+        }
+    }
+
+    fun downloadBackup(config: WebDavConfig, plainPassword: String, fileName: String): String {
+        val targetUrl = buildDirectoryUrl(config.serverUrl, config.remoteDir) + fileName
+        val req = Request.Builder()
+            .url(targetUrl)
+            .header("Authorization", authHeader(config.username, plainPassword))
+            .get()
+            .build()
+
+        return http(config.allowSelfSignedTls).newCall(req).execute().use { resp ->
+            if (resp.code !in 200..299) {
+                throw IOException("GET $fileName failed: HTTP ${resp.code} ${resp.message}")
+            }
+            resp.body?.string().orEmpty()
+        }
+    }
+
+    fun deleteBackup(config: WebDavConfig, plainPassword: String, fileName: String) {
+        val targetUrl = buildDirectoryUrl(config.serverUrl, config.remoteDir) + fileName
+        val req = Request.Builder()
+            .url(targetUrl)
+            .header("Authorization", authHeader(config.username, plainPassword))
+            .delete()
+            .build()
+
+        http(config.allowSelfSignedTls).newCall(req).execute().use { resp ->
+            if (resp.code !in setOf(200, 202, 204, 404)) {
+                throw IOException("DELETE $fileName failed: HTTP ${resp.code} ${resp.message}")
+            }
+        }
+    }
+
+    companion object {
+        private val XML_MEDIA_TYPE = "application/xml; charset=utf-8".toMediaType()
+        private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
+        private val EMPTY_BODY: RequestBody = ByteArray(0).toRequestBody(null)
+        private const val PROPFIND_BODY = """<?xml version="1.0" encoding="utf-8"?>
+<d:propfind xmlns:d="DAV:">
+  <d:prop>
+    <d:getcontentlength/>
+    <d:getlastmodified/>
+    <d:resourcetype/>
+  </d:prop>
+</d:propfind>"""
+    }
+}
+
+/**
+ * 轻量 RFC 4918 WebDAV PROPFIND 多命名空间 XML 解析器（无 Android 框架依赖，便于 JVM 单元测试）。
+ * 兼容坚果云 (`d:`)、Nextcloud (`d:`)、Apache/Nginx (`D:`)、Alist (`D:` / 默认命名空间) 等格式。
+ */
+object WebDavXmlParser {
+
+    private val RESPONSE_REGEX = Regex(
+        """<(?:[A-Za-z0-9_-]+:)?response\b[^>]*>(.*?)</(?:[A-Za-z0-9_-]+:)?response>""",
+        setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE),
+    )
+    private val HREF_REGEX = Regex(
+        """<(?:[A-Za-z0-9_-]+:)?href\b[^>]*>(.*?)</(?:[A-Za-z0-9_-]+:)?href>""",
+        setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE),
+    )
+    private val LENGTH_REGEX = Regex(
+        """<(?:[A-Za-z0-9_-]+:)?getcontentlength\b[^>]*>(.*?)</(?:[A-Za-z0-9_-]+:)?getcontentlength>""",
+        setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE),
+    )
+    private val MODIFIED_REGEX = Regex(
+        """<(?:[A-Za-z0-9_-]+:)?getlastmodified\b[^>]*>(.*?)</(?:[A-Za-z0-9_-]+:)?getlastmodified>""",
+        setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE),
+    )
+    private val FILENAME_META_REGEX = Regex(
+        """^sonify-backup-(\d{8}-\d{6})(?:-([A-Za-z0-9._-]+))?\.sonify\.(json|enc)$"""
+    )
+
+    fun parseBackupEntries(xml: String): List<RemoteBackupEntry> {
+        val result = mutableListOf<RemoteBackupEntry>()
+        for (match in RESPONSE_REGEX.findAll(xml)) {
+            val block = match.groupValues[1]
+            val rawHref = HREF_REGEX.find(block)?.groupValues?.get(1)?.trim() ?: continue
+            if (rawHref.endsWith("/")) continue
+            val decodedHref = runCatching { URLDecoder.decode(rawHref, "UTF-8") }.getOrDefault(rawHref)
+            val fileName = decodedHref.substringAfterLast('/').trim()
+            val isJson = fileName.endsWith(".sonify.json", ignoreCase = true)
+            val isEnc = fileName.endsWith(".sonify.enc", ignoreCase = true)
+            if (!isJson && !isEnc) continue
+
+            val sizeBytes = LENGTH_REGEX.find(block)?.groupValues?.get(1)?.trim()?.toLongOrNull() ?: 0L
+            val modRaw = MODIFIED_REGEX.find(block)?.groupValues?.get(1)?.trim().orEmpty()
+            var lastModifiedMs = parseHttpDate(modRaw)
+
+            var deviceHint = ""
+            val nameMatch = FILENAME_META_REGEX.matchEntire(fileName)
+            if (nameMatch != null) {
+                deviceHint = nameMatch.groupValues[2].replace('_', ' ')
+                if (lastModifiedMs <= 0L) {
+                    lastModifiedMs = parseFilenameTimestamp(nameMatch.groupValues[1])
+                }
+            }
+
+            result += RemoteBackupEntry(
+                fileName = fileName,
+                href = rawHref,
+                sizeBytes = sizeBytes,
+                lastModifiedMs = lastModifiedMs,
+                isEncrypted = isEnc,
+                deviceHint = deviceHint,
+            )
+        }
+        return result.sortedWith(
+            compareByDescending<RemoteBackupEntry> { it.lastModifiedMs }
+                .thenByDescending { it.fileName }
+        )
+    }
+
+    internal fun parseHttpDate(raw: String): Long {
+        if (raw.isBlank()) return 0L
+        val patterns = listOf(
+            "EEE, dd MMM yyyy HH:mm:ss zzz",
+            "EEE, dd-MMM-yy HH:mm:ss zzz",
+            "yyyy-MM-dd'T'HH:mm:ss'Z'",
+            "yyyy-MM-dd'T'HH:mm:ssXXX",
+        )
+        for (p in patterns) {
+            val parsed = runCatching {
+                SimpleDateFormat(p, Locale.US).apply {
+                    timeZone = TimeZone.getTimeZone("GMT")
+                }.parse(raw)?.time
+            }.getOrNull()
+            if (parsed != null && parsed > 0L) return parsed
+        }
+        return 0L
+    }
+
+    private fun parseFilenameTimestamp(ts: String): Long = runCatching {
+        SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).parse(ts)?.time ?: 0L
+    }.getOrDefault(0L)
+}

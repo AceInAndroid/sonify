@@ -118,6 +118,12 @@ interface TrackDao {
 
     @Query("SELECT COUNT(*) FROM tracks")
     suspend fun count(): Int
+
+    @Query("SELECT * FROM tracks WHERE isFavorite = 1")
+    suspend fun getFavorites(): List<TrackEntity>
+
+    @Query("SELECT * FROM tracks WHERE title = :title AND artist = :artist LIMIT 1")
+    suspend fun findByTitleAndArtist(title: String, artist: String): TrackEntity?
 }
 
 @Dao
@@ -355,6 +361,12 @@ interface PlaylistDao {
 
     @Query("SELECT * FROM playlists WHERE id = :playlistId LIMIT 1")
     suspend fun findPlaylistById(playlistId: Long): PlaylistEntity?
+
+    @Query("SELECT * FROM playlists ORDER BY updatedAt DESC")
+    suspend fun getAllPlaylists(): List<PlaylistEntity>
+
+    @Query("SELECT * FROM playlists WHERE name = :name LIMIT 1")
+    suspend fun findPlaylistByName(name: String): PlaylistEntity?
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertPlaylist(playlist: PlaylistEntity): Long

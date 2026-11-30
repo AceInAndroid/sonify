@@ -6,6 +6,7 @@ import android.os.Build
 import coil.ImageLoader
 import coil.ImageLoaderFactory
 import com.sonify.player.analytics.SonifyAnalytics
+import com.sonify.player.backup.WebDavBackupManager
 import com.sonify.player.crash.SonifyCrashHandler
 import com.sonify.player.data.LibraryDatabase
 import com.sonify.player.data.UserPreferences
@@ -59,6 +60,8 @@ class HiFiApp : Application(), ImageLoaderFactory {
         private set
     lateinit var analytics: SonifyAnalytics
         private set
+    lateinit var webDavBackupManager: WebDavBackupManager
+        private set
 
     @Volatile
     private var cachedLocalizedContext: Context? = null
@@ -105,6 +108,7 @@ class HiFiApp : Application(), ImageLoaderFactory {
         wifiTransferManager = WifiTransferManager(this, db, prefs, usbManager)
         lyricsRepo = LyricsRepository(this, prefs, subsonicRepo)
         analytics = SonifyAnalytics(this, prefs) { updateManager.activeBaseUrl() }
+        webDavBackupManager = WebDavBackupManager(this, prefs, db, subsonicRepo)
         updateManager = AppUpdateManager(
             context = this,
             prefs = prefs,

@@ -30,6 +30,7 @@ import androidx.compose.material.icons.rounded.Cloud
 import androidx.compose.material.icons.rounded.CloudUpload
 import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.ColorLens
+import androidx.compose.material.icons.rounded.CloudSync
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Folder
@@ -87,6 +88,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.sonify.player.BuildConfig
 import com.sonify.player.R
+import com.sonify.player.backup.WebDavConfig
 import com.sonify.player.data.AccentStyle
 import com.sonify.player.data.AppSettings
 import com.sonify.player.data.AudioFocusPolicy
@@ -172,6 +174,7 @@ fun SettingsScreen(
     downloadedCount: Int,
     downloadedTotalBytes: Long,
     wifiTransferState: WifiTransferState,
+    webDavConfig: WebDavConfig,
     nativeBuildTime: String,
     updateAvailableBadge: ReleaseInfo?,
     activeUpdateBaseUrl: String,
@@ -181,6 +184,7 @@ fun SettingsScreen(
     onOpenSubsonicAccounts: () -> Unit,
     onOpenDownloadManager: () -> Unit,
     onOpenWifiTransfer: () -> Unit,
+    onOpenWebDavBackup: () -> Unit,
     onCheckUpdate: () -> Unit,
     onOpenCrashLogs: () -> Unit,
     onSimulateCrash: () -> Unit,
@@ -483,6 +487,25 @@ fun SettingsScreen(
                 CoverArtSupport.clearAllCoverCache(context)
                 coverCacheBytes = CoverArtSupport.getCoverCacheSizeBytes(context)
             },
+        )
+
+        // ==================== 分组 3.5：备份与同步（WebDAV） ====================
+        SettingsGroupHeader(stringResource(R.string.settings_group_backup))
+
+        val webDavSummary = when {
+            webDavConfig.lastBackupAt > 0L -> {
+                val ts = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.getDefault())
+                    .format(java.util.Date(webDavConfig.lastBackupAt))
+                stringResource(R.string.settings_webdav_last_backup, ts)
+            }
+            webDavConfig.isConfigured -> stringResource(R.string.settings_webdav_configured, webDavConfig.remoteDir)
+            else -> stringResource(R.string.settings_webdav_not_configured)
+        }
+        SettingsSelectItem(
+            icon = Icons.Rounded.CloudSync,
+            title = stringResource(R.string.settings_webdav_title),
+            subtitle = webDavSummary,
+            onClick = onOpenWebDavBackup,
         )
 
         // ==================== 分组 4：外观、语言与黑胶风格 ====================
