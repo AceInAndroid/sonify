@@ -262,6 +262,7 @@ private fun HiFiRootScreen(
     val lyricsState by vm.lyrics.collectAsState()
     val activeRoute by vm.activeRoute.collectAsState()
     val audioFocusState by vm.audioFocusState.collectAsState()
+    val liveAudioSource by vm.liveAudioSource.collectAsState()
 
     val subsonicServers by subsonicVm.servers.collectAsState()
     val activeSubsonicServer by subsonicVm.activeServer.collectAsState()
@@ -933,6 +934,7 @@ private fun HiFiRootScreen(
     if (showOutputSheet) {
         OutputDeviceSheet(
             currentTrack = playback.currentTrack,
+            liveAudioSource = liveAudioSource,
             settings = settings,
             usbState = usbState,
             activeRoute = activeRoute,

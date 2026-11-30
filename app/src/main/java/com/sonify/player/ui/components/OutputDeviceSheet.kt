@@ -14,18 +14,22 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.Usb
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -33,11 +37,16 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.sonify.player.R
 import com.sonify.player.audio.ActiveOutputRoute
+import com.sonify.player.audio.AudioQualityTier
+import com.sonify.player.audio.AudioSourceQualityResolver
+import com.sonify.player.audio.AudioSourceQualitySpec
+import com.sonify.player.audio.LiveAudioSourceInfo
 import com.sonify.player.data.AppSettings
 import com.sonify.player.data.TrackEntity
 import com.sonify.player.ui.theme.LocalHiFiColors
@@ -50,6 +59,7 @@ import com.sonify.player.usb.UsbConnectionState
 @Composable
 fun OutputDeviceSheet(
     currentTrack: TrackEntity?,
+    liveAudioSource: LiveAudioSourceInfo? = null,
     settings: AppSettings,
     usbState: UsbConnectionState,
     activeRoute: ActiveOutputRoute,
@@ -62,6 +72,9 @@ fun OutputDeviceSheet(
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val isUsbActive = activeRoute == ActiveOutputRoute.USB_EXCLUSIVE && usbState.isConnected
     val stats = usbState.stats
+    val sourceSpec = remember(currentTrack, liveAudioSource) {
+        currentTrack?.let { AudioSourceQualityResolver.resolve(it, liveAudioSource) }
+    }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -73,6 +86,7 @@ fun OutputDeviceSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp)
                 .padding(bottom = 28.dp)
         ) {
@@ -97,17 +111,24 @@ fun OutputDeviceSheet(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
+                    .clip(RoundedCornerShape(14.dp))
                     .background(colors.surface2)
-                    .border(1.dp, colors.hairline, RoundedCornerShape(12.dp))
+                    .border(1.dp, colors.hairline, RoundedCornerShape(14.dp))
                     .padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                SignalRow(
-                    label = stringResource(R.string.player_output_source),
-                    value = currentTrack?.formatBadgeFull() ?: stringResource(R.string.player_output_idle),
-                    valueColor = colors.textPrimary,
-                )
+                if (sourceSpec != null) {
+                    AudioSourceQualityBlock(spec = sourceSpec)
+                } else {
+                    SignalRow(
+                        label = stringResource(R.string.player_output_source),
+                        value = stringResource(R.string.player_output_idle),
+                        valueColor = colors.textSecondary,
+                    )
+                }
+
+                HorizontalDivider(thickness = 1.dp, color = colors.hairline)
+
                 SignalRow(
                     label = stringResource(R.string.player_output_negotiated),
                     value = if (isUsbActive && stats.rate > 0) {
@@ -183,21 +204,156 @@ fun OutputDeviceSheet(
 }
 
 @Composable
+private fun AudioSourceQualityBlock(spec: AudioSourceQualitySpec) {
+    val colors = LocalHiFiColors.current
+    val unknown = stringResource(R.string.audio_spec_unknown)
+    val compressionLabel = stringResource(spec.compressionType.labelRes)
+    val codecAndCompression = "${spec.codecName} · $compressionLabel"
+    val sampleRateValue = spec.formattedSampleRate().ifEmpty { unknown }
+    val bitDepthValue = if (spec.isLossy) {
+        stringResource(R.string.audio_bit_depth_lossy_na)
+    } else {
+        spec.formattedBitDepth().ifEmpty { unknown }
+    }
+    val bitrateValue = spec.formattedBitrate().ifEmpty { unknown }
+
+    val tierColor = when (spec.qualityTier) {
+        AudioQualityTier.HI_RES_LOSSLESS -> colors.accent
+        AudioQualityTier.CD_LOSSLESS -> colors.exclusiveGreen
+        AudioQualityTier.LOSSY, AudioQualityTier.UNKNOWN -> colors.textSecondary
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        // 音频源标题行 + 音质等级徽章
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = stringResource(R.string.player_output_source),
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Medium,
+                color = colors.textMuted,
+            )
+            if (spec.qualityTier != AudioQualityTier.UNKNOWN) {
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(tierColor.copy(alpha = 0.14f))
+                        .border(1.dp, tierColor.copy(alpha = 0.4f), RoundedCornerShape(999.dp))
+                        .padding(horizontal = 8.dp, vertical = 2.dp)
+                ) {
+                    Text(
+                        text = stringResource(spec.qualityTier.labelRes),
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = tierColor,
+                    )
+                }
+            }
+        }
+
+        // 2×2 音质详情工程卡
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            AudioSpecTile(
+                modifier = Modifier.weight(1f),
+                label = stringResource(R.string.player_output_codec_compression),
+                value = codecAndCompression,
+                valueColor = colors.textPrimary,
+                useMonospace = false,
+            )
+            AudioSpecTile(
+                modifier = Modifier.weight(1f),
+                label = stringResource(R.string.player_output_sample_rate),
+                value = sampleRateValue,
+                valueColor = if (spec.sampleRateHz > 48_000) colors.accent else colors.textPrimary,
+                useMonospace = true,
+            )
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            AudioSpecTile(
+                modifier = Modifier.weight(1f),
+                label = stringResource(R.string.player_output_bit_depth),
+                value = bitDepthValue,
+                valueColor = when {
+                    spec.isLossy -> colors.textSecondary
+                    spec.bitDepth > 16 -> colors.accent
+                    else -> colors.textPrimary
+                },
+                useMonospace = !spec.isLossy,
+            )
+            AudioSpecTile(
+                modifier = Modifier.weight(1f),
+                label = stringResource(R.string.player_output_bitrate),
+                value = bitrateValue,
+                valueColor = colors.textPrimary,
+                useMonospace = true,
+            )
+        }
+    }
+}
+
+@Composable
+private fun AudioSpecTile(
+    modifier: Modifier,
+    label: String,
+    value: String,
+    valueColor: Color,
+    useMonospace: Boolean,
+) {
+    val colors = LocalHiFiColors.current
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(10.dp))
+            .background(colors.surface1)
+            .border(1.dp, colors.hairline, RoundedCornerShape(10.dp))
+            .padding(horizontal = 10.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(3.dp),
+    ) {
+        Text(
+            text = label,
+            fontSize = 10.sp,
+            color = colors.textMuted,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Text(
+            text = value,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = valueColor,
+            fontFamily = if (useMonospace) FontFamily.Monospace else FontFamily.Default,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+@Composable
 private fun SignalRow(label: String, value: String, valueColor: Color) {
     val colors = LocalHiFiColors.current
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically,
+        verticalAlignment = Alignment.Top,
     ) {
         Text(label, fontSize = 12.sp, color = colors.textMuted)
         Spacer(Modifier.width(12.dp))
         Text(
             text = value,
+            modifier = Modifier.weight(1f, fill = false),
             fontSize = 12.sp,
             color = valueColor,
             fontFamily = FontFamily.Monospace,
-            maxLines = 1,
+            textAlign = TextAlign.End,
+            maxLines = 2,
             overflow = TextOverflow.Ellipsis,
         )
     }

@@ -431,7 +431,8 @@ object AudioMetadataParser {
             runCatching { mmr.release() }
         }
 
-        if (sampleRate == 0) {
+        var resolvedFormat = format
+        if (sampleRate == 0 || format == "M4A") {
             val extractor = MediaExtractor()
             try {
                 extractor.setDataSource(file.absolutePath)
@@ -439,13 +440,16 @@ object AudioMetadataParser {
                     val fmt = extractor.getTrackFormat(i)
                     val mime = fmt.getString(MediaFormat.KEY_MIME) ?: continue
                     if (mime.startsWith("audio/")) {
-                        if (fmt.containsKey(MediaFormat.KEY_SAMPLE_RATE)) {
+                        if (mime.equals("audio/alac", ignoreCase = true)) {
+                            resolvedFormat = "ALAC"
+                        }
+                        if (sampleRate == 0 && fmt.containsKey(MediaFormat.KEY_SAMPLE_RATE)) {
                             sampleRate = fmt.getInteger(MediaFormat.KEY_SAMPLE_RATE)
                         }
                         if (fmt.containsKey(MediaFormat.KEY_CHANNEL_COUNT)) {
                             channels = fmt.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
                         }
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N &&
+                        if (bitDepth == 0 && Build.VERSION.SDK_INT >= Build.VERSION_CODES.N &&
                             fmt.containsKey(MediaFormat.KEY_PCM_ENCODING)
                         ) {
                             bitDepth = when (fmt.getInteger(MediaFormat.KEY_PCM_ENCODING)) {
@@ -465,7 +469,7 @@ object AudioMetadataParser {
         }
 
         return ParsedAudioMeta(
-            format = format,
+            format = resolvedFormat,
             title = title,
             artist = artist,
             album = album,

@@ -76,6 +76,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     val scanState: StateFlow<ScanState> = app.scanner.state
     val activeRoute: StateFlow<ActiveOutputRoute> = HiFiPlaybackService.activeRouteFlow
     val audioFocusState: StateFlow<AudioFocusState> = HiFiPlaybackService.audioFocusStateFlow
+    val liveAudioSource: StateFlow<com.sonify.player.audio.LiveAudioSourceInfo?> = HiFiPlaybackService.liveAudioSourceFlow
 
     val tracks: StateFlow<List<TrackEntity>> = app.db.trackDao().observeAll()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())

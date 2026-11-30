@@ -2,8 +2,8 @@
 
 > **自动同步文档**：由 `python3 scripts/check_i18n.py --sync-doc` 直接根据 `app/src/main/res/values/strings.xml` 与 `app/src/main/res/values-zh/strings.xml` 生成，请勿手工修改本表以免漂移。规范细则见 [I18N_STANDARD.md](I18N_STANDARD.md)。
 
-- **基准语言（`values/strings.xml`）**：English（共 **893** 条 Key）
-- **已完整适配语种**：`en`（默认回退）、`zh`（简体中文，共 **893** 条 Key）
+- **基准语言（`values/strings.xml`）**：English（共 **906** 条 Key）
+- **已完整适配语种**：`en`（默认回退）、`zh`（简体中文，共 **906** 条 Key）
 
 ## 模块索引
 
@@ -13,7 +13,7 @@
 | `common_*` | 通用文案与按钮 / Common | 46 |
 | `tab_*` | 底部导航 / Navigation Tabs | 3 |
 | `lib_*` | 音乐库 / Music Library | 53 |
-| `player_*` | 黑胶播放与输出 / Now Playing & Audio Output | 53 |
+| `player_*` | 黑胶播放与输出 / Now Playing & Audio Output | 57 |
 | `lyrics_*` | 沉浸同步歌词 / Immersive Lyrics | 55 |
 | `usb_*` | USB DAC 诊断仪表 / USB DAC Diagnostics | 46 |
 | `settings_*` | 设置页 / Settings | 170 |
@@ -28,6 +28,7 @@
 | `notif_*` | 通知栏 / Notifications | 8 |
 | `toast_*` | 轻量提示 / Toasts | 32 |
 | `err_*` | 错误提示 / Error Messages | 72 |
+| 其他 | 未归类 / Other | 9 |
 
 ---
 
@@ -162,7 +163,7 @@
 
 ---
 
-## `player_*` — 黑胶播放与输出 / Now Playing & Audio Output（53 条）
+## `player_*` — 黑胶播放与输出 / Now Playing & Audio Output（57 条）
 
 | Key | English (`values/`) | 简体中文 (`values-zh/`) | 占位符 |
 |---|---|---|---|
@@ -205,6 +206,10 @@
 | `player_output_android_route` | Routing through standard Android audio pipeline | 当前经由 Android 系统音频通路输出 | — |
 | `player_output_source` | Source | 音频源 | — |
 | `player_output_idle` | Not playing | 未在播放 | — |
+| `player_output_codec_compression` | Codec & Compression | 编码与压缩 | — |
+| `player_output_sample_rate` | Sample Rate | 采样率 | — |
+| `player_output_bit_depth` | Bit Depth | 位深度 | — |
+| `player_output_bitrate` | Bitrate | 码率 | — |
 | `player_output_negotiated` | Output | 输出协商 | — |
 | `player_output_usb_ready` | Connected %1$s (standby) | 已连接 %1$s（待起播） | `%1$s` |
 | `player_output_no_feedback` | No feedback | 无 feedback | — |
@@ -1054,3 +1059,19 @@
 | `err_wifi_client_abort` | Client disconnected before upload completed | 客户端连接提前断开 | — |
 | `err_wifi_bad_history_id` | Invalid history record ID | 无效的历史记录 ID | — |
 | `err_wifi_server_err` | Internal server error | 服务器内部错误 | — |
+
+---
+
+## `other_*` — 其他 / Other（9 条）
+
+| Key | English (`values/`) | 简体中文 (`values-zh/`) | 占位符 |
+|---|---|---|---|
+| `audio_compression_uncompressed` | Uncompressed PCM | PCM 无压缩 | — |
+| `audio_compression_lossless` | Lossless | 无损压缩 | — |
+| `audio_compression_lossy` | Lossy | 有损压缩 | — |
+| `audio_compression_unknown` | Unknown | 未知 | — |
+| `audio_quality_tier_hires` | Hi-Res Lossless | Hi-Res 无损 | — |
+| `audio_quality_tier_lossless` | Lossless | 无损音质 | — |
+| `audio_quality_tier_lossy` | Lossy | 有损音频 | — |
+| `audio_bit_depth_lossy_na` | N/A (Lossy) | 不适用（有损） | — |
+| `audio_spec_unknown` | -- | -- | — |

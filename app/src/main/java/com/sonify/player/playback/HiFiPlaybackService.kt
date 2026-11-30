@@ -27,6 +27,7 @@ import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.session.CommandButton
 import androidx.media3.session.MediaSession
@@ -44,6 +45,7 @@ import com.sonify.player.R
 import com.sonify.player.audio.ActiveOutputRoute
 import com.sonify.player.audio.HiFiRenderersFactory
 import com.sonify.player.audio.HybridAudioSink
+import com.sonify.player.audio.LiveAudioSourceInfo
 import com.sonify.player.data.PlaybackPositionEntity
 import com.sonify.player.data.TrackEntity
 import com.sonify.player.data.VolumeMode
@@ -162,6 +164,33 @@ class HiFiPlaybackService : MediaSessionService() {
             .build()
 
         player.addListener(playerListener)
+        player.addAnalyticsListener(object : AnalyticsListener {
+            override fun onAudioInputFormatChanged(
+                eventTime: AnalyticsListener.EventTime,
+                format: androidx.media3.common.Format,
+                decoderReuseEvaluation: androidx.media3.exoplayer.DecoderReuseEvaluation?,
+            ) {
+                val mediaId = player.currentMediaItem?.mediaId ?: return
+                val bitDepth = when (format.pcmEncoding) {
+                    C.ENCODING_PCM_8BIT -> 8
+                    C.ENCODING_PCM_16BIT, C.ENCODING_PCM_16BIT_BIG_ENDIAN -> 16
+                    C.ENCODING_PCM_24BIT, C.ENCODING_PCM_24BIT_BIG_ENDIAN -> 24
+                    C.ENCODING_PCM_32BIT, C.ENCODING_PCM_32BIT_BIG_ENDIAN, C.ENCODING_PCM_FLOAT -> 32
+                    else -> 0
+                }
+                val bitrateKbps = if (format.bitrate > 0) format.bitrate / 1000 else 0
+                _liveAudioSourceFlow.value = LiveAudioSourceInfo(
+                    mediaId = mediaId,
+                    sampleRate = format.sampleRate.coerceAtLeast(0),
+                    bitDepth = bitDepth,
+                    bitrateKbps = bitrateKbps,
+                    channels = format.channelCount.coerceAtLeast(0),
+                    sampleMimeType = format.sampleMimeType,
+                    containerMimeType = format.containerMimeType,
+                    codecs = format.codecs,
+                )
+            }
+        })
 
         audioFocus = AudioFocusController(
             context = this,
@@ -675,6 +704,9 @@ class HiFiPlaybackService : MediaSessionService() {
 
         private val _audioFocusStateFlow = MutableStateFlow(AudioFocusState.NONE)
         val audioFocusStateFlow: StateFlow<AudioFocusState> = _audioFocusStateFlow.asStateFlow()
+
+        private val _liveAudioSourceFlow = MutableStateFlow<LiveAudioSourceInfo?>(null)
+        val liveAudioSourceFlow: StateFlow<LiveAudioSourceInfo?> = _liveAudioSourceFlow.asStateFlow()
 
         /** 将 TrackEntity 转换为 Media3 MediaItem（同时兼容本地文件与 Subsonic 远程虚拟 URI） */
         fun trackToMediaItem(track: TrackEntity): MediaItem {
