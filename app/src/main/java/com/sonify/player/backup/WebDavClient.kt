@@ -1,10 +1,10 @@
 package com.sonify.player.backup
 
 import okhttp3.Credentials
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
-import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.IOException
 import java.net.URLDecoder
@@ -68,12 +68,25 @@ class WebDavClient {
     }
 
     fun normalizeRemoteDir(raw: String): String =
-        raw.trim().trim('/').replace('\\', '/')
+        raw.trim().replace('\\', '/').trim('/')
 
     fun buildDirectoryUrl(baseUrl: String, remoteDir: String): String {
         val base = normalizeBaseUrl(baseUrl)
         val dir = normalizeRemoteDir(remoteDir)
-        return if (dir.isEmpty()) base else "$base$dir/"
+        if (dir.isEmpty()) return base
+        val parsed = base.toHttpUrlOrNull() ?: return "$base$dir/"
+        val builder = parsed.newBuilder()
+        dir.split("/").filter { it.isNotBlank() }.forEach { seg ->
+            builder.addPathSegment(seg)
+        }
+        val built = builder.build().toString()
+        return if (built.endsWith("/")) built else "$built/"
+    }
+
+    private fun buildFileUrl(baseUrl: String, remoteDir: String, fileName: String): String {
+        val dirUrl = buildDirectoryUrl(baseUrl, remoteDir)
+        val parsed = dirUrl.toHttpUrlOrNull() ?: return "$dirUrl$fileName"
+        return parsed.newBuilder().addPathSegment(fileName).build().toString()
     }
 
     fun testConnection(config: WebDavConfig, plainPassword: String): WebDavTestResult {
@@ -107,29 +120,66 @@ class WebDavClient {
         }
     }
 
+    private fun directoryExists(url: String, config: WebDavConfig, plainPassword: String): Boolean {
+        val req = Request.Builder()
+            .url(url)
+            .header("Authorization", authHeader(config.username, plainPassword))
+            .header("Depth", "0")
+            .method("PROPFIND", PROPFIND_BODY.toRequestBody(XML_MEDIA_TYPE))
+            .build()
+        return runCatching {
+            http(config.allowSelfSignedTls).newCall(req).execute().use { resp ->
+                resp.code in setOf(200, 204, 207)
+            }
+        }.getOrDefault(false)
+    }
+
     /**
-     * 逐级创建远端目录（兼容 201 Created、405 Already Exists、301/200）。
+     * 逐级确保远端目录存在：
+     * 1. 先 PROPFIND Depth:0 探测目标目录是否已存在（避免群晖/极空间/Apache 对已存在目录或共享根发 MKCOL 返回 400/405）；
+     * 2. 使用 RFC 4918 纯无请求体 MKCOL（body = null），避免携带 Content-Length: 0 触发 400 Bad Request；
+     * 3. 若带末尾 `/` 返回 400，则自动尝试不带末尾 `/` 的 MKCOL。
      */
     fun ensureDirectory(config: WebDavConfig, plainPassword: String) {
         val base = normalizeBaseUrl(config.serverUrl)
         val dir = normalizeRemoteDir(config.remoteDir)
         if (dir.isEmpty()) return
 
+        // 快速路径：最终目标目录已存在，直接跳过 MKCOL
+        val finalDirUrl = buildDirectoryUrl(base, dir)
+        if (directoryExists(finalDirUrl, config, plainPassword)) return
+
+        val baseParsed = base.toHttpUrlOrNull() ?: throw IOException("Invalid WebDAV URL: $base")
         val segments = dir.split("/").filter { it.isNotBlank() }
-        var current = base
+        val builtSegments = mutableListOf<String>()
         for (seg in segments) {
-            current = "$current$seg/"
-            val req = Request.Builder()
-                .url(current)
-                .header("Authorization", authHeader(config.username, plainPassword))
-                .method("MKCOL", EMPTY_BODY)
-                .build()
-            http(config.allowSelfSignedTls).newCall(req).execute().use { resp ->
-                if (resp.code !in setOf(200, 201, 204, 301, 302, 405)) {
-                    throw IOException("MKCOL $current failed: HTTP ${resp.code} ${resp.message}")
-                }
-            }
+            builtSegments += seg
+            val builder = baseParsed.newBuilder()
+            builtSegments.forEach { builder.addPathSegment(it) }
+            val urlNoSlash = builder.build().toString().trimEnd('/')
+            val urlWithSlash = "$urlNoSlash/"
+
+            // 父级共享目录（如群晖 /home、/music）已存在则直接跳过
+            if (directoryExists(urlWithSlash, config, plainPassword)) continue
+
+            val code1 = sendMkcol(urlNoSlash, config, plainPassword)
+            if (code1 in setOf(200, 201, 204, 301, 302, 405)) continue
+
+            val code2 = if (code1 == 400) sendMkcol(urlWithSlash, config, plainPassword) else code1
+            if (code2 in setOf(200, 201, 204, 301, 302, 405)) continue
+
+            if (directoryExists(urlWithSlash, config, plainPassword)) continue
+            throw IOException("MKCOL $urlNoSlash failed: HTTP $code2")
         }
+    }
+
+    private fun sendMkcol(url: String, config: WebDavConfig, plainPassword: String): Int {
+        val req = Request.Builder()
+            .url(url)
+            .header("Authorization", authHeader(config.username, plainPassword))
+            .method("MKCOL", null)
+            .build()
+        return http(config.allowSelfSignedTls).newCall(req).execute().use { it.code }
     }
 
     fun listBackups(config: WebDavConfig, plainPassword: String): List<RemoteBackupEntry> {
@@ -156,7 +206,7 @@ class WebDavClient {
 
     fun uploadBackup(config: WebDavConfig, plainPassword: String, fileName: String, content: ByteArray) {
         ensureDirectory(config, plainPassword)
-        val targetUrl = buildDirectoryUrl(config.serverUrl, config.remoteDir) + fileName
+        val targetUrl = buildFileUrl(config.serverUrl, config.remoteDir, fileName)
         val req = Request.Builder()
             .url(targetUrl)
             .header("Authorization", authHeader(config.username, plainPassword))
@@ -171,7 +221,7 @@ class WebDavClient {
     }
 
     fun downloadBackup(config: WebDavConfig, plainPassword: String, fileName: String): String {
-        val targetUrl = buildDirectoryUrl(config.serverUrl, config.remoteDir) + fileName
+        val targetUrl = buildFileUrl(config.serverUrl, config.remoteDir, fileName)
         val req = Request.Builder()
             .url(targetUrl)
             .header("Authorization", authHeader(config.username, plainPassword))
@@ -187,7 +237,7 @@ class WebDavClient {
     }
 
     fun deleteBackup(config: WebDavConfig, plainPassword: String, fileName: String) {
-        val targetUrl = buildDirectoryUrl(config.serverUrl, config.remoteDir) + fileName
+        val targetUrl = buildFileUrl(config.serverUrl, config.remoteDir, fileName)
         val req = Request.Builder()
             .url(targetUrl)
             .header("Authorization", authHeader(config.username, plainPassword))
@@ -204,7 +254,6 @@ class WebDavClient {
     companion object {
         private val XML_MEDIA_TYPE = "application/xml; charset=utf-8".toMediaType()
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
-        private val EMPTY_BODY: RequestBody = ByteArray(0).toRequestBody(null)
         private const val PROPFIND_BODY = """<?xml version="1.0" encoding="utf-8"?>
 <d:propfind xmlns:d="DAV:">
   <d:prop>

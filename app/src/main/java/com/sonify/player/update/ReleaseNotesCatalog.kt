@@ -41,6 +41,18 @@ data class ChangelogEntry(
 object ReleaseNotesCatalog {
     val entriesZh: List<ChangelogEntry> = listOf(
         ChangelogEntry(
+            versionName = "1.1.0",
+            versionCode = 110,
+            releaseDate = "2026-12-01",
+            summary = "WebDAV 云备份同步、音频源音质详情卡与 Subsonic 封面/歌词修复",
+            highlights = listOf(
+                "新增 WebDAV 云备份与跨设备同步（兼容坚果云 / Nextcloud / 群晖与极空间 NAS / Alist），支持可选 PBKDF2 + AES-256-GCM 端到端加密与 Wi-Fi 每日自动备份",
+                "升级「音频输出与信号链路」音频源为 2×2 工程音质卡片，完整展示编码与压缩方式、采样率、位深度、码率及 Hi-Res/无损/有损等级徽章",
+                "修复 Coil 2.7 下 Subsonic 远程封面无法加载的问题（已在极空间真机验证），并增强多艺人/带后缀曲名的 Subsonic 与 LRCLIB 歌词匹配",
+                "修复部分 NAS WebDAV 服务端 MKCOL 返回 400 Bad Request 的兼容问题",
+            ),
+        ),
+        ChangelogEntry(
             versionName = "1.0.0",
             versionCode = 100,
             releaseDate = "2026-11-27",
@@ -80,6 +92,18 @@ object ReleaseNotesCatalog {
     )
 
     val entriesEn: List<ChangelogEntry> = listOf(
+        ChangelogEntry(
+            versionName = "1.1.0",
+            versionCode = 110,
+            releaseDate = "2026-12-01",
+            summary = "WebDAV Cloud Backup, Audio Source Quality Card & Subsonic Cover/Lyrics Fix",
+            highlights = listOf(
+                "Added RFC 4918 WebDAV configuration backup & cross-device sync (Jianguoyun, Nextcloud, NAS, Alist) with optional PBKDF2 + AES-256-GCM encryption and daily Wi-Fi auto-backup",
+                "Upgraded Audio Output & Signal Path with a structured 2×2 Audio Source quality card showing Codec & Compression, Sample Rate, Bit Depth, Bitrate, and Quality Tier badge",
+                "Fixed Subsonic remote album/track cover art loading in Coil 2.7 (Fetcher.Factory<Uri>) and improved multi-artist & filename-cleaned Subsonic/LRCLIB lyrics matching",
+                "Fixed WebDAV MKCOL HTTP 400 compatibility on Synology/NAS servers",
+            ),
+        ),
         ChangelogEntry(
             versionName = "1.0.0",
             versionCode = 100,

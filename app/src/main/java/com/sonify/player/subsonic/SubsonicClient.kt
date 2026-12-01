@@ -190,13 +190,29 @@ class SubsonicClient {
         }.getOrNull()
         if (structured != null && !structured.isEmpty) return structured
 
-        val params = linkedMapOf<String, String>()
-        if (artist.isNotBlank() && artist != "未知艺术家") params["artist"] = artist
-        if (title.isNotBlank()) params["title"] = title
-        if (params.isEmpty()) return null
-        return runCatching {
-            SubsonicParser.parseClassicLyrics(executeJson(creds, "getLyrics", params))
-        }.getOrNull()
+        val cleanTitle = title.trim()
+        val cleanArtist = artist.trim().takeUnless {
+            it.isBlank() || it == "未知艺术家" || it.equals("Unknown Artist", ignoreCase = true)
+        }.orEmpty()
+
+        // 依次尝试：完整 artist+title -> 主艺人+title -> 仅 title
+        val attempts = buildList {
+            if (cleanTitle.isNotEmpty()) {
+                if (cleanArtist.isNotEmpty()) add(mapOf("artist" to cleanArtist, "title" to cleanTitle))
+                val primaryArtist = cleanArtist.split('/', ',', '、', '&').firstOrNull()?.trim().orEmpty()
+                if (primaryArtist.isNotEmpty() && primaryArtist != cleanArtist) {
+                    add(mapOf("artist" to primaryArtist, "title" to cleanTitle))
+                }
+                add(mapOf("title" to cleanTitle))
+            }
+        }
+        for (params in attempts) {
+            val doc = runCatching {
+                SubsonicParser.parseClassicLyrics(executeJson(creds, "getLyrics", params))
+            }.getOrNull()
+            if (doc != null && !doc.isEmpty) return doc
+        }
+        return null
     }
 
     fun fetchBinarySync(url: HttpUrl, allowSelfSignedTls: Boolean): ByteArray? {

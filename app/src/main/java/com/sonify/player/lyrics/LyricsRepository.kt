@@ -111,15 +111,17 @@ class LyricsRepository(
             // 5. LRCLIB 免费在线自动匹配（受设置项控制，或用户主动 forceOnline）
             if (forceOnline || prefs.current.lyricsAutoOnlineSearch) {
                 val durationSec = (track.durationMs / 1000L).toInt().coerceAtLeast(0)
+                val cleanTitle = cleanQueryTitle(track.title)
+                val primaryArtist = cleanPrimaryArtist(track.artist)
                 val exact = lrcLibClient.getExact(
-                    trackName = track.title,
-                    artistName = track.artist,
+                    trackName = cleanTitle,
+                    artistName = primaryArtist,
                     albumName = track.album,
                     durationSec = durationSec,
                 )
                 val candidate = exact ?: run {
-                    // 精准匹配失败时用 "歌名 艺人" 搜索一次，取最贴近时长的一条
-                    val q = listOf(track.title, track.artist.takeIf { it != "未知艺术家" }.orEmpty())
+                    // 精准匹配失败时用 "清洗后歌名 主艺人" 搜索一次，取最贴近时长的一条
+                    val q = listOf(cleanTitle, primaryArtist)
                         .filter { it.isNotBlank() }
                         .joinToString(" ")
                     val list = runCatching { lrcLibClient.search(q) }.getOrDefault(emptyList())
@@ -249,5 +251,20 @@ class LyricsRepository(
 
     companion object {
         private const val CACHE_DIR_NAME = "lyrics_cache"
+
+        private val EXT_SUFFIX_REGEX = Regex("""\.(flac|mp3|wav|m4a|aac|ogg|opus|aiff|alac)$""", RegexOption.IGNORE_CASE)
+        private val FEAT_BRACKET_REGEX = Regex("""\s*[\(\[（【](?:feat\.?|ft\.?|live)[^\)\]）】]*[\)\]）】]""", RegexOption.IGNORE_CASE)
+
+        internal fun cleanQueryTitle(raw: String): String = raw.trim()
+            .replace(EXT_SUFFIX_REGEX, "")
+            .replace(FEAT_BRACKET_REGEX, "")
+            .trim()
+            .ifEmpty { raw.trim() }
+
+        internal fun cleanPrimaryArtist(raw: String): String {
+            val t = raw.trim()
+            if (t.isEmpty() || t == "未知艺术家" || t.equals("Unknown Artist", ignoreCase = true)) return ""
+            return t.split('/', ',', '、', '&').firstOrNull()?.trim().orEmpty()
+        }
     }
 }

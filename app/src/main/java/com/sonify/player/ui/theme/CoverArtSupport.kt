@@ -1,6 +1,8 @@
 package com.sonify.player.ui.theme
 
 import android.content.Context
+import android.net.Uri
+import android.util.Log
 import coil.ImageLoader
 import coil.decode.DataSource
 import coil.decode.ImageSource
@@ -30,8 +32,10 @@ object CoverArtSupport {
 
     fun resolveCoilModel(coverPath: String?): Any? {
         if (coverPath.isNullOrBlank()) return null
-        if (SubsonicUri.isCoverUri(coverPath) ||
-            coverPath.startsWith("http://", ignoreCase = true) ||
+        if (SubsonicUri.isCoverUri(coverPath)) {
+            return Uri.parse(coverPath)
+        }
+        if (coverPath.startsWith("http://", ignoreCase = true) ||
             coverPath.startsWith("https://", ignoreCase = true)
         ) {
             return coverPath
@@ -116,7 +120,11 @@ object CoverArtSupport {
     }
 }
 
-/** Coil 自定义 Fetcher：透明拦截 subsonic-cover:// URI，按需下载并缓存至本地磁盘 */
+/**
+ * Coil 自定义 Fetcher：透明拦截 subsonic-cover:// URI，按需下载并缓存至本地磁盘。
+ * 注意：Coil 2.x 的 StringMapper 会先将 String 转为 android.net.Uri，
+ * 因此必须实现 Fetcher.Factory<Uri> 才能正确拦截 AsyncImage 请求。
+ */
 class SubsonicCoverFetcher(
     private val context: Context,
     private val repo: SubsonicRepository,
@@ -125,7 +133,10 @@ class SubsonicCoverFetcher(
 
     override suspend fun fetch(): FetchResult? = withContext(Dispatchers.IO) {
         val file = CoverArtSupport.fetchCoverFileSync(context, repo, uriString, size = 600)
-            ?: return@withContext null
+        if (file == null) {
+            Log.d("SubsonicCover", "Failed to fetch cover for $uriString")
+            return@withContext null
+        }
         SourceResult(
             source = ImageSource(file = file.toOkioPath()),
             mimeType = null,
@@ -136,10 +147,10 @@ class SubsonicCoverFetcher(
     class Factory(
         private val context: Context,
         private val repo: SubsonicRepository,
-    ) : Fetcher.Factory<String> {
-        override fun create(data: String, options: Options, imageLoader: ImageLoader): Fetcher? {
-            if (!SubsonicUri.isCoverUri(data)) return null
-            return SubsonicCoverFetcher(context, repo, data)
+    ) : Fetcher.Factory<Uri> {
+        override fun create(data: Uri, options: Options, imageLoader: ImageLoader): Fetcher? {
+            if (data.scheme != SubsonicUri.COVER_SCHEME) return null
+            return SubsonicCoverFetcher(context, repo, data.toString())
         }
     }
 }

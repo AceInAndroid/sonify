@@ -5,6 +5,19 @@
 
 ---
 
+## [v1.1.0] - 2026-12-01
+
+### 新增功能
+- **WebDAV 配置云备份与跨设备同步**：内置标准 RFC 4918 WebDAV 客户端（兼容坚果云、Nextcloud、群晖 / 极空间 / 飞牛 NAS、Alist），支持全量可迁移应用设置、本地歌单与收藏、Subsonic 服务器配置一键备份与历史快照恢复；提供可选 **PBKDF2 (100,000 次) + AES-256-GCM** 端到端口令加密（仅加密模式包含 Subsonic 密码）与 **Wi-Fi 下每日静默自动备份**，WebDAV 凭据本地由 Android Keystore 硬件加密存储。
+- **「音频输出与信号链路」音频源 2×2 音质详情卡片**：升级弹窗内的「音频源」展示为结构化 2×2 工程卡片，完整呈现 **编码与压缩方式**（PCM 无压缩 / 无损压缩 / 有损压缩）、**采样率**、**位深度**（有损格式明确标注 `不适用（有损）`）、**码率** 及右上角 **Hi-Res 无损 / 无损音质 / 有损音频** 等级徽章，并结合 ExoPlayer 实时流精准区分 M4A 内的 ALAC 与 AAC。
+
+### 优化与修复
+- **修复 Subsonic 远程封面不显示**：将 Coil `SubsonicCoverFetcher.Factory` 从 `Fetcher.Factory<String>` 修复为 `Fetcher.Factory<Uri>`，解决 Coil 2.7 `StringMapper` 提前转换导致音乐库、专辑网格、歌单、MiniPlayer 与黑胶转盘远程封面全部跳过加载的问题（已在极空间 `zmusicv2` 真机验证）。
+- **增强 Subsonic 与 LRCLIB 歌词匹配**：优化多艺人斜杠拼接、英文 `"Unknown Artist"` 及带 `.flac`/`.mp3`/`(feat./Live)` 曲名的多级回退查询。
+- **修复 NAS WebDAV `MKCOL` 返回 400 Bad Request**：上传前先 `PROPFIND Depth: 0` 探测目录存在性、改用 RFC 4918 纯无体 `MKCOL`、自动对路径段进行 URL 编码及中文全角符号归一化。
+
+---
+
 ## [v1.0.0] - 2026-11-27
 
 ### 首个正式发行版（Official 1.0 Release）
