@@ -5,6 +5,25 @@
 
 ---
 
+## [v1.2.0] - 2026-12-02
+
+### 核心底层引擎大升级（Bit-Perfect USB Audio Class `libhifiaudio.so`）
+- **全品牌小尾巴兼容性与防 DSD 白噪加固**：
+  - 完整解析 UAC2 Audio Control 拓扑图（`InputTerminal` / `OutputTerminal` / `Mixer` / `Selector` / 多 `ClockSource` / `ClockSelector`），多跳 BFS 回溯精准定位播放链路 `FeatureUnit`（防止带麦小尾巴误控麦克风），双晶振 44.1k/48k DAC 支持自动切换 `ClockSelector` pin。
+  - 严格过滤 `AS_GENERAL.bmFormats` / `wFormatTag`，精准识别并拦截 Native DSD `RAW_DATA (0x80000000)` 非 PCM Alt Setting（已在 TANCHJIM-SPACE II `alt=4` 实机验证），杜绝误选输出满幅白噪；新增 `wMaxPacketSize` 带宽校验。
+  - 修正 UAC2 `wIndex` 默认探测序为规范标准 `(EntityID << 8) | acInterface`，接入首包零 STALL；修复 UAC1 `SET_CUR` 端点 `wIndex` 高字节编码与 `bSamFreqType == 0` 连续采样率区间解析。
+- **异步 Feedback 重构、动态多 URB 抗息屏与零 UAF 停流**：
+  - 升级为双异步 Feedback URB 交替监听，全面支持 UAC2 High-Speed `16.16 (×8000 Hz)`、UAC1 Full-Speed `10.14 (×1000 Hz)` 及 `2x/4x/8x` 非标固件移位自校准。
+  - 动态多 URB 在飞管线（低延迟 `4U=16ms` / 均衡默认 `6U=24ms` / 高稳定 `8U=32ms`）+ `SonifyUsbIso` 实时音频线程 `nice=-19` 优先级 + 严格 `frameBytes_` 帧对齐截断 + 单微帧子包丢包统计 `isoPacketErrors`。
+  - 统一由单一事件线程安全收割全部 data & feedback URB 取消回调，彻底根除停流竞态与潜在 UAF 崩溃。
+- **无锁热路径、丝滑音量交互与 48k-Only 转接线兜底**：
+  - JNI 锁分层解耦（`gDeviceLock` 与纳秒级 `gPcmSrcLock`），高频 PCM 写入与进度查询永不被慢速 USB 硬件音量控制传输阻塞；硬件音量新增单线程 `CONFLATED` 合并去抖、重复写入过滤与真实 `UAC_FU_MUTE_CONTROL` 硬件静音，并在切采样率后首个 URB 提交前零窗口重锁硬件音量防炸耳。
+  - `PcmRingBufferSource` 升级 `alignas(64)` 防缓存行伪共享、同格式零中转 Bit-Perfect 快路径、消费者侧 8ms 平滑软件音量（响应延迟 ~180ms → ~24ms）、半余弦 S-Curve 防爆音淡变与 16/24-bit 轻量 TPDF 抖动。
+  - 新增按需 **32-tap Kaiser-Sinc 多相重采样器**（仅在 48k-Only 转接线等硬件不支持源采样率或用户锁定固定采样率时介入，同采样率 100% 旁路保持 Bit-Perfect），并在 USB 仪表页与信号链路抽屉透明展示 `fbMode`、`numUrbs`、`isoPacketErrors` 与 `Sinc` 重采样状态。
+  - 优化热拔出非阻塞后台释放（杜绝主线程 ANR）及带麦录音接口 claim 容错，并新增 C++17 宿主侧核心单元测试套件（`app/src/test/cpp/uac_native_test.cpp`）。
+
+---
+
 ## [v1.1.0] - 2026-12-01
 
 ### 新增功能

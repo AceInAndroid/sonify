@@ -4,12 +4,17 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <queue>
+#include <set>
 
 // ---------------------------------------------------------------------------
-// 工具
+// 基础二进制读取与字符串工具
 // ---------------------------------------------------------------------------
 
 static uint16_t rd16(const uint8_t *p) { return (uint16_t)(p[0] | (p[1] << 8)); }
+static uint32_t rd24(const uint8_t *p) {
+    return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16);
+}
 static uint32_t rd32(const uint8_t *p) {
     return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
 }
@@ -37,75 +42,7 @@ static std::string json_escape(const std::string &s) {
     return o;
 }
 
-// 遍历一段 extra 里的所有 class-specific 描述符
-// 每个 class-specific 描述符都以 (bLength, bDescriptorType=0x24/0x25, bDescriptorSubtype) 开头
-struct CsDesc {
-    uint8_t        type;      // 0x24 / 0x25
-    uint8_t        subtype;
-    const uint8_t *body;      // 指向 bDescriptorSubtype 之后第一个字节
-    int            bodyLen;
-};
-
-template <typename F>
-static void for_each_cs(const uint8_t *extra, int extraLen, F fn) {
-    int off = 0;
-    while (extra && off + 3 <= extraLen) {
-        uint8_t len = extra[off];
-        if (len < 3 || off + len > extraLen) break;   // 描述符损坏，停止
-        uint8_t type = extra[off + 1];
-        if (type == DESCRIPTOR_CS_INTERFACE || type == DESCRIPTOR_CS_ENDPOINT) {
-            fn(CsDesc{type, extra[off + 2], extra + off + 3, (int)len - 3});
-        }
-        off += len;
-    }
-}
-
-static std::string read_string(libusb_device_handle *h, uint8_t idx) {
-    if (idx == 0) return {};
-    unsigned char buf[256] = {0};
-    int n = libusb_get_string_descriptor_ascii(h, idx, buf, sizeof(buf) - 1);
-    if (n <= 0) return {};
-    return std::string((char *)buf, (size_t)n);
-}
-
-// 按探测到的顺序拼 wIndex
-static uint16_t clock_windex(const UacDeviceInfo &info) {
-    const uint16_t eid  = (uint16_t)(info.clockSourceId & 0xFF);
-    const uint16_t acif = (uint16_t)(info.acInterface & 0xFF);
-    if (info.clockIndexMode == 1) return (uint16_t)((eid << 8) | acif);
-    return (uint16_t)((acif << 8) | eid);
-}
-
-// 两种顺序都试一遍，确定设备用哪种。返回 0=标准 1=反序 -1=都不通
-static int detect_clock_index_mode(libusb_device_handle *h, UacDeviceInfo *info) {
-    if (info->clockSourceId < 0) return -1;
-    const uint16_t eid  = (uint16_t)(info->clockSourceId & 0xFF);
-    const uint16_t acif = (uint16_t)(info->acInterface & 0xFF);
-    uint8_t buf[8];
-
-    int r = libusb_control_transfer(h, 0xA1, UAC2_CS_CUR, 0x0100,
-                                    (uint16_t)((acif << 8) | eid), buf, 4, 800);
-    if (r >= 4) {
-        info->clockIndexMode = 0;
-        LOGI("时钟 wIndex 用标准顺序 0x%04x，当前 %u Hz",
-             (unsigned)((acif << 8) | eid), rd32(buf));
-        return 0;
-    }
-
-    r = libusb_control_transfer(h, 0xA1, UAC2_CS_CUR, 0x0100,
-                                (uint16_t)((eid << 8) | acif), buf, 4, 800);
-    if (r >= 4) {
-        info->clockIndexMode = 1;
-        LOGI("时钟 wIndex 用反序 0x%04x（非标准），当前 %u Hz",
-             (unsigned)((eid << 8) | acif), rd32(buf));
-        return 1;
-    }
-
-    info->clockIndexMode = -1;
-    LOGW("两种 wIndex 顺序都读不到采样率");
-    return -1;
-}
-
+#ifndef UAC_HOST_TEST
 static std::string hexdump(const uint8_t *p, int n, int maxBytes = 320) {
     std::string s;
     char b[4];
@@ -118,9 +55,38 @@ static std::string hexdump(const uint8_t *p, int n, int maxBytes = 320) {
     if (n > lim) s += " ...";
     return s;
 }
+#endif
 
-// high-speed 下 iso 的 bInterval 是 2^(n-1) 个 microframe（125µs 一个）
-// full-speed 下是 n 个 1ms 帧
+struct CsDesc {
+    uint8_t        type;      // 0x24 / 0x25
+    uint8_t        subtype;
+    const uint8_t *body;      // 指向 bDescriptorSubtype 之后第一个字节
+    int            bodyLen;
+};
+
+template <typename F>
+static void for_each_cs(const uint8_t *extra, int extraLen, F fn) {
+    int off = 0;
+    while (extra && off + 3 <= extraLen) {
+        uint8_t len = extra[off];
+        if (len < 3 || off + len > extraLen) break;
+        uint8_t type = extra[off + 1];
+        if (type == DESCRIPTOR_CS_INTERFACE || type == DESCRIPTOR_CS_ENDPOINT) {
+            fn(CsDesc{type, extra[off + 2], extra + off + 3, (int)len - 3});
+        }
+        off += len;
+    }
+}
+
+uint16_t uac_make_entity_windex(int entityId, int acInterface, int mode) {
+    const uint16_t eid  = (uint16_t)(entityId & 0xFF);
+    const uint16_t acif = (uint16_t)(acInterface & 0xFF);
+    // mode == 1 (默认标准 UAC2): 高字节 EntityID，低字节 acInterface
+    // mode == 0 (非标兼容):     高字节 acInterface，低字节 EntityID
+    if (mode == 0) return (uint16_t)((acif << 8) | eid);
+    return (uint16_t)((eid << 8) | acif);
+}
+
 int uac_interval_us(int speed, int bInterval) {
     if (bInterval < 1) bInterval = 1;
     if (speed == LIBUSB_SPEED_HIGH || speed == LIBUSB_SPEED_SUPER) {
@@ -131,102 +97,716 @@ int uac_interval_us(int speed, int bInterval) {
     if (speed == LIBUSB_SPEED_FULL || speed == LIBUSB_SPEED_LOW) {
         return bInterval * 1000;
     }
-    // 速度未知：现代 DAC 绝大多数跑 high-speed，按 125µs 猜。
-    // 猜错的表现是播放速度差 8 倍，可以在设置里手动覆盖。
     return 125;
 }
 
-// ---------------------------------------------------------------------------
-// UAC2：向 Clock Source 发 GET_RANGE 查支持的采样率
-// ---------------------------------------------------------------------------
-static bool uac2_query_clock_range(libusb_device_handle *h, const UacDeviceInfo &info,
-                                   SampleFormat *fmt) {
-    const int clockId     = info.clockSourceId;
-    const uint16_t wValue = (uint16_t)(UAC2_SAM_FREQ_CONTROL << 8);
-    const uint16_t wIndex = clock_windex(info);
+bool AcClockSource::supportsRate(uint32_t rate) const {
+    if (continuous && rate >= minRate && rate <= maxRate) return true;
+    if (!rateKnown) return true;
+    return std::find(sampleRates.begin(), sampleRates.end(), rate) != sampleRates.end();
+}
 
-    // 先试 GET_CUR 读当前值，这既能确认控制通道通不通，
-    // 也能在 GET_RANGE 不被支持时至少知道一个可用采样率。
-    {
-        uint8_t cur[4] = {0};
-        int rc = libusb_control_transfer(h, 0xA1, UAC2_CS_CUR, wValue, wIndex,
-                                         cur, sizeof(cur), 1000);
-        if (rc >= 4) {
-            uint32_t v = rd32(cur);
-            LOGI("Clock[%d] GET_CUR 采样率 = %u Hz", clockId, v);
-        } else {
-            LOGW("Clock[%d] GET_CUR 失败 r=%d (%s), wValue=0x%04x wIndex=0x%04x",
-                 clockId, rc, libusb_strerror((libusb_error)rc), wValue, wIndex);
+const AcClockSource *UacDeviceInfo::findClockSource(int id) const {
+    for (const auto &cs : clockSources) {
+        if (cs.id == id) return &cs;
+    }
+    return nullptr;
+}
+
+AcClockSource *UacDeviceInfo::findClockSource(int id) {
+    for (auto &cs : clockSources) {
+        if (cs.id == id) return &cs;
+    }
+    return nullptr;
+}
+
+const AcClockSelector *UacDeviceInfo::findClockSelector(int id) const {
+    for (const auto &cx : clockSelectors) {
+        if (cx.id == id) return &cx;
+    }
+    return nullptr;
+}
+
+// ---------------------------------------------------------------------------
+// 纯解析：AC 拓扑 / AS 描述符 / 范围解析 / 带宽校验
+// ---------------------------------------------------------------------------
+
+void uac_parse_ac_extra(const uint8_t *extra, int extraLen, UacDeviceInfo *info) {
+    if (!extra || extraLen <= 0 || !info) return;
+
+    // 第一遍先读 AC_HEADER 确定 uacVersion（避免部分描述符顺序乱导致解析错版本）
+    for_each_cs(extra, extraLen, [&](const CsDesc &cs) {
+        if (cs.type == DESCRIPTOR_CS_INTERFACE && cs.subtype == AC_HEADER && cs.bodyLen >= 2) {
+            uint16_t bcd = rd16(cs.body);
+            info->uacVersion = (bcd >= 0x0200) ? 2 : 1;
+            LOGI("AC Header: bcdADC=0x%04x → UAC%d", bcd, info->uacVersion);
+        }
+    });
+
+    for_each_cs(extra, extraLen, [&](const CsDesc &cs) {
+        if (cs.type != DESCRIPTOR_CS_INTERFACE) return;
+
+        if (cs.subtype == AC_INPUT_TERMINAL && cs.bodyLen >= 4) {
+            AcInputTerminal it;
+            it.id            = cs.body[0];
+            it.terminalType  = rd16(cs.body + 1);
+            it.assocTerminal = cs.body[3];
+            // UAC2 Input Terminal: [0]bTerminalID [1..2]wTerminalType [3]bAssocTerminal [4]bCSourceID
+            if (info->uacVersion >= 2 && cs.bodyLen >= 5) {
+                it.cSourceId = cs.body[4];
+            }
+            info->inputTerminals.push_back(it);
+            LOGI("Input Terminal: id=%d type=0x%04x cSrc=%d", it.id, it.terminalType, it.cSourceId);
+        } else if (cs.subtype == AC_OUTPUT_TERMINAL && cs.bodyLen >= 5) {
+            AcOutputTerminal ot;
+            ot.id            = cs.body[0];
+            ot.terminalType  = rd16(cs.body + 1);
+            ot.assocTerminal = cs.body[3];
+            ot.sourceId      = cs.body[4];
+            if (info->uacVersion >= 2 && cs.bodyLen >= 6) {
+                ot.cSourceId = cs.body[5];
+            }
+            info->outputTerminals.push_back(ot);
+            LOGI("Output Terminal: id=%d type=0x%04x src=%d cSrc=%d",
+                 ot.id, ot.terminalType, ot.sourceId, ot.cSourceId);
+        } else if ((cs.subtype == AC_MIXER_UNIT || cs.subtype == AC_SELECTOR_UNIT) && cs.bodyLen >= 2) {
+            AcUnitNode node;
+            node.id      = cs.body[0];
+            node.subtype = cs.subtype;
+            int nPins = cs.body[1];
+            for (int p = 0; p < nPins && (2 + p) < cs.bodyLen; p++) {
+                node.sourceIds.push_back(cs.body[2 + p]);
+            }
+            info->unitNodes.push_back(node);
+            LOGI("AC Unit(0x%02x): id=%d pins=%zu", cs.subtype, node.id, node.sourceIds.size());
+        } else if ((cs.subtype == AC_PROCESSING_UNIT || cs.subtype == AC_EXTENSION_UNIT) && cs.bodyLen >= 4) {
+            AcUnitNode node;
+            node.id      = cs.body[0];
+            node.subtype = cs.subtype;
+            // Processing/Extension: [0]bUnitID [1..2]wProcessType/wExtensionCode [3]bNrInPins [4..]baSourceID
+            int nPins = cs.body[3];
+            if (nPins > 0 && 4 + nPins <= cs.bodyLen) {
+                for (int p = 0; p < nPins; p++) node.sourceIds.push_back(cs.body[4 + p]);
+            } else if (cs.bodyLen >= 2) {
+                // UAC2 Effect Unit: [0]bUnitID [1..2]wEffectType [3]bSourceID
+                node.sourceIds.push_back(cs.body[3]);
+            }
+            info->unitNodes.push_back(node);
+        } else if (cs.subtype == AC_FEATURE_UNIT && cs.bodyLen >= 4) {
+            HardwareVolumeInfo fu;
+            fu.unitId   = cs.body[0];
+            fu.sourceId = cs.body[1];
+
+            AcUnitNode node;
+            node.id      = fu.unitId;
+            node.subtype = AC_FEATURE_UNIT;
+            node.sourceIds.push_back(fu.sourceId);
+            info->unitNodes.push_back(node);
+
+            if (info->uacVersion >= 2) {
+                // UAC2 Feature Unit: bUnitID(1) bSourceID(1) bmaControls[0..N](4 each) iFeature(1)
+                int numCh = (cs.bodyLen - 3) / 4;
+                for (int ch = 0; ch < numCh; ch++) {
+                    uint32_t bm = rd32(cs.body + 2 + ch * 4);
+                    // UAC2 每个控制占 2 bit：01=RO, 11=RW；只有 RW (0x03) 或非零有效
+                    uint32_t muteBits = (bm & 0x03u);
+                    uint32_t volBits  = ((bm >> 2) & 0x03u);
+                    if (muteBits == 0x03u || muteBits == 0x01u) {
+                        if (ch == 0) {
+                            fu.hasMute = true;
+                            fu.hasMasterMute = true;
+                        } else {
+                            fu.hasMute = true;
+                            fu.muteChannels.push_back(ch);
+                        }
+                    }
+                    if (volBits == 0x03u || volBits == 0x01u) {
+                        if (ch == 0) fu.hasMaster = true;
+                        else fu.channels.push_back(ch);
+                    }
+                }
+            } else {
+                // UAC1 Feature Unit: bUnitID(1) bSourceID(1) bControlSize(1) bmaControls[0..N] iFeature(1)
+                int ctrlSize = cs.body[2];
+                if (ctrlSize >= 1 && ctrlSize <= 4 && cs.bodyLen >= 4 + ctrlSize) {
+                    int numCh = (cs.bodyLen - 4) / ctrlSize;
+                    for (int ch = 0; ch < numCh; ch++) {
+                        uint32_t bm = cs.body[3 + ch * ctrlSize];
+                        if (ctrlSize >= 2) bm |= ((uint32_t)cs.body[3 + ch * ctrlSize + 1] << 8);
+                        if (bm & 0x01u) {
+                            fu.hasMute = true;
+                            if (ch == 0) fu.hasMasterMute = true;
+                            else fu.muteChannels.push_back(ch);
+                        }
+                        if (bm & 0x02u) {
+                            if (ch == 0) fu.hasMaster = true;
+                            else fu.channels.push_back(ch);
+                        }
+                    }
+                }
+            }
+            LOGI("Feature Unit: id=%d src=%d masterVol=%d chVol=%zu mute=%d(master=%d)",
+                 fu.unitId, fu.sourceId, fu.hasMaster ? 1 : 0, fu.channels.size(),
+                 fu.hasMute ? 1 : 0, fu.hasMasterMute ? 1 : 0);
+            if (fu.hasMaster || !fu.channels.empty()) {
+                info->candidateFus.push_back(fu);
+            }
+        } else if (cs.subtype == AC_CLOCK_SOURCE && cs.bodyLen >= 1) {
+            AcClockSource csrc;
+            csrc.id         = cs.body[0];
+            csrc.attributes = (cs.bodyLen >= 2) ? cs.body[1] : 0;
+            csrc.controls   = (cs.bodyLen >= 3) ? cs.body[2] : 0;
+            info->clockSources.push_back(csrc);
+            info->hasClockSource = true;
+            LOGI("Clock Source: id=%d bmAttributes=0x%02x bmControls=0x%02x",
+                 csrc.id, csrc.attributes, csrc.controls);
+        } else if (cs.subtype == AC_CLOCK_SELECTOR && cs.bodyLen >= 2) {
+            AcClockSelector cx;
+            cx.id = cs.body[0];
+            int nPins = cs.body[1];
+            for (int p = 0; p < nPins && (2 + p) < cs.bodyLen; p++) {
+                cx.pinClockIds.push_back(cs.body[2 + p]);
+            }
+            info->clockSelectors.push_back(cx);
+            LOGI("Clock Selector: id=%d pins=%zu", cx.id, cx.pinClockIds.size());
+        }
+    });
+
+    if (info->uacVersion == 0) {
+        info->uacVersion = info->hasClockSource ? 2 : 1;
+    }
+}
+
+bool uac_parse_as_extra(const uint8_t *extra, int extraLen, int uacVersion, StreamAlt *alt) {
+    if (!extra || extraLen <= 0 || !alt) return false;
+    bool sawFormat = false;
+    bool sawGeneral = false;
+
+    for_each_cs(extra, extraLen, [&](const CsDesc &cs) {
+        if (cs.type != DESCRIPTOR_CS_INTERFACE) return;
+
+        if (cs.subtype == AS_GENERAL && cs.bodyLen >= 1) {
+            sawGeneral = true;
+            alt->terminalLink = cs.body[0];
+            if (uacVersion >= 2) {
+                // UAC2 AS_GENERAL:
+                // [0]bTerminalLink [1]bmControls [2]bFormatType [3..6]bmFormats [7]bNrChannels
+                if (cs.bodyLen >= 7) {
+                    uint32_t bmFormats = rd32(cs.body + 3);
+                    uint8_t  fmtType   = cs.body[2];
+                    alt->fmt.isPcm     = (fmtType == FORMAT_TYPE_I) && ((bmFormats & UAC2_FORMAT_PCM_BIT) != 0);
+                    alt->fmt.isRawData = (bmFormats & UAC2_FORMAT_RAW_BIT) != 0;
+                    if (!alt->fmt.isPcm) {
+                        LOGI("UAC2 AS_GENERAL 非 PCM 格式: fmtType=%u bmFormats=0x%08x (rawData=%d)",
+                             fmtType, bmFormats, alt->fmt.isRawData ? 1 : 0);
+                    }
+                }
+                if (cs.bodyLen >= 8) {
+                    alt->fmt.channels = cs.body[7];
+                }
+            } else {
+                // UAC1 AS_GENERAL: [0]bTerminalLink [1]bDelay [2..3]wFormatTag
+                if (cs.bodyLen >= 4) {
+                    uint16_t tag = rd16(cs.body + 2);
+                    alt->fmt.isPcm = (tag == UAC1_FORMAT_PCM);
+                    if (!alt->fmt.isPcm) {
+                        LOGI("UAC1 AS_GENERAL 非 PCM 格式: wFormatTag=0x%04x", tag);
+                    }
+                }
+            }
+        } else if (cs.subtype == AS_FORMAT_TYPE && cs.bodyLen >= 1) {
+            if (cs.body[0] != FORMAT_TYPE_I) {
+                LOGW("跳过非 Format Type I (bFormatType=%u)", cs.body[0]);
+                return;
+            }
+            if (uacVersion >= 2) {
+                // UAC2 Format Type I: [0]bFormatType [1]bSubslotSize [2]bBitResolution
+                if (cs.bodyLen >= 3) {
+                    alt->fmt.subslotSize   = cs.body[1];
+                    alt->fmt.bitResolution = cs.body[2];
+                    sawFormat = true;
+                }
+            } else {
+                // UAC1 Format Type I:
+                // [0]bFormatType [1]bNrChannels [2]bSubframeSize [3]bBitResolution [4]bSamFreqType
+                if (cs.bodyLen >= 5) {
+                    alt->fmt.channels      = cs.body[1];
+                    alt->fmt.subslotSize   = cs.body[2];
+                    alt->fmt.bitResolution = cs.body[3];
+                    uint8_t nFreq          = cs.body[4];
+                    if (nFreq == 0) {
+                        // 连续区间: tLowerSamFreq(3B) + tUpperSamFreq(3B)
+                        if (cs.bodyLen >= 5 + 6) {
+                            uint32_t lo = rd24(cs.body + 5);
+                            uint32_t hi = rd24(cs.body + 8);
+                            if (lo > 0 && hi >= lo) {
+                                alt->fmt.continuous = true;
+                                alt->fmt.minRate    = lo;
+                                alt->fmt.maxRate    = hi;
+                                alt->fmt.rateKnown  = true;
+                            }
+                        }
+                    } else if (cs.bodyLen >= 5 + nFreq * 3) {
+                        for (int k = 0; k < nFreq; k++) {
+                            uint32_t f = rd24(cs.body + 5 + k * 3);
+                            if (f > 0) alt->fmt.sampleRates.push_back(f);
+                        }
+                        std::sort(alt->fmt.sampleRates.begin(), alt->fmt.sampleRates.end());
+                        alt->fmt.sampleRates.erase(
+                                std::unique(alt->fmt.sampleRates.begin(), alt->fmt.sampleRates.end()),
+                                alt->fmt.sampleRates.end());
+                        alt->fmt.rateKnown = !alt->fmt.sampleRates.empty();
+                    }
+                    sawFormat = true;
+                }
+            }
+        }
+    });
+
+    (void)sawGeneral;
+    return sawFormat;
+}
+
+void uac_parse_ep_extra(const uint8_t *extra, int extraLen, StreamAlt *alt) {
+    if (!extra || extraLen <= 0 || !alt) return;
+    for_each_cs(extra, extraLen, [&](const CsDesc &cs) {
+        if (cs.type == DESCRIPTOR_CS_ENDPOINT && cs.subtype == EP_GENERAL && cs.bodyLen >= 1) {
+            alt->fmt.supportsSamplingFreqControl = (cs.body[0] & 0x01u) != 0;
+        }
+    });
+}
+
+void uac_resolve_topology(UacDeviceInfo *info) {
+    if (!info) return;
+
+    // 1. 多跳 BFS 回溯：从播放 Output Terminal (0x0300..0x03FF) 向上查找播放通路 Feature Unit
+    if (!info->candidateFus.empty()) {
+        const HardwareVolumeInfo *chosen = nullptr;
+        for (const auto &ot : info->outputTerminals) {
+            if ((ot.terminalType & 0xFF00) != 0x0300) continue;
+            std::queue<int> q;
+            std::set<int> visited;
+            if (ot.sourceId >= 0) {
+                q.push(ot.sourceId);
+                visited.insert(ot.sourceId);
+            }
+            while (!q.empty() && !chosen) {
+                int cur = q.front();
+                q.pop();
+                for (const auto &fu : info->candidateFus) {
+                    if (fu.unitId == cur) {
+                        chosen = &fu;
+                        break;
+                    }
+                }
+                if (chosen) break;
+                for (const auto &node : info->unitNodes) {
+                    if (node.id == cur) {
+                        for (int src : node.sourceIds) {
+                            if (src >= 0 && visited.insert(src).second) {
+                                q.push(src);
+                            }
+                        }
+                    }
+                }
+            }
+            if (chosen) break;
+        }
+        // 兜底：选连向 USB Streaming (0x0101) Input Terminal 的 Feature Unit
+        if (!chosen) {
+            for (const auto &fu : info->candidateFus) {
+                for (const auto &it : info->inputTerminals) {
+                    if (it.terminalType == 0x0101 && fu.sourceId == it.id) {
+                        chosen = &fu;
+                        break;
+                    }
+                }
+                if (chosen) break;
+            }
+        }
+        if (!chosen) chosen = &info->candidateFus.front();
+        info->hwVol = *chosen;
+    }
+
+    // 2. 为每个 StreamAlt 关联精准时钟实体（ClockSource 或 ClockSelector）
+    auto resolveClockEntity = [&](int entityId, int *outClockSrcId, int *outSelectorId) {
+        *outClockSrcId = -1;
+        *outSelectorId = -1;
+        if (entityId < 0) return;
+        if (const auto *cx = info->findClockSelector(entityId)) {
+            *outSelectorId = cx->id;
+            if (!cx->pinClockIds.empty()) *outClockSrcId = cx->pinClockIds.front();
+        } else if (const auto *cs = info->findClockSource(entityId)) {
+            *outClockSrcId = cs->id;
+        }
+    };
+
+    int primaryClockSrc = -1;
+    int primaryClockSel = -1;
+
+    for (auto &alt : info->alts) {
+        int clockEnt = -1;
+        if (alt.terminalLink >= 0) {
+            for (const auto &it : info->inputTerminals) {
+                if (it.id == alt.terminalLink && it.cSourceId >= 0) {
+                    clockEnt = it.cSourceId;
+                    break;
+                }
+            }
+        }
+        if (clockEnt < 0) {
+            // 尝试 USB Streaming (0x0101) Input Terminal
+            for (const auto &it : info->inputTerminals) {
+                if (it.terminalType == 0x0101 && it.cSourceId >= 0) {
+                    clockEnt = it.cSourceId;
+                    break;
+                }
+            }
+        }
+        if (clockEnt < 0 && !info->clockSelectors.empty()) {
+            clockEnt = info->clockSelectors.front().id;
+        }
+        if (clockEnt < 0 && !info->clockSources.empty()) {
+            clockEnt = info->clockSources.front().id;
+        }
+
+        alt.clockEntityId = clockEnt;
+        resolveClockEntity(clockEnt, &alt.clockSourceId, &alt.clockSelectorId);
+
+        if (alt.fmt.isPcm && primaryClockSrc < 0 && alt.clockSourceId >= 0) {
+            primaryClockSrc = alt.clockSourceId;
+            primaryClockSel = alt.clockSelectorId;
         }
     }
 
-    // 每个子区间 12 字节（dMIN/dMAX/dRES 各 4 字节），前面的 wNumSubRanges 占 2 字节。
-    // MOONRIVER 3 报了 10 个区间，缓冲区小了会被截断。
-    uint8_t buf[2 + 12 * 32];
-    int r = libusb_control_transfer(h, 0xA1, UAC2_CS_RANGE, wValue, wIndex,
-                                    buf, sizeof(buf), 1000);
-
-    if (r < 2) {
-        LOGW("Clock[%d] GET_RANGE 失败 r=%d (%s), wValue=0x%04x wIndex=0x%04x",
-             clockId, r, libusb_strerror((libusb_error)r), wValue, wIndex);
-        return false;
+    if (primaryClockSrc < 0 && !info->clockSources.empty()) {
+        primaryClockSrc = info->clockSources.front().id;
+    }
+    if (primaryClockSel < 0 && !info->clockSelectors.empty()) {
+        primaryClockSel = info->clockSelectors.front().id;
     }
 
-    LOGI("Clock[%d] GET_RANGE r=%d raw=%s", clockId, r, hexdump(buf, r, 60).c_str());
+    info->clockSourceId   = primaryClockSrc;
+    info->clockSelectorId = primaryClockSel;
+    if (const auto *cs = info->findClockSource(primaryClockSrc)) {
+        info->clockSourceControls = cs->controls;
+    }
+}
 
-    LOGI("Clock[%d] GET_RANGE r=%d raw=%s", clockId, r, hexdump(buf, r, 60).c_str());
+bool uac_parse_clock_range_buf(const uint8_t *buf, int len,
+                               std::vector<uint32_t> *rates,
+                               bool *continuous, uint32_t *minRate, uint32_t *maxRate) {
+    if (!buf || len < 2 || !rates || !continuous || !minRate || !maxRate) return false;
 
     uint16_t n = rd16(buf);
-    if (n == 0) {
-        LOGW("Clock[%d] GET_RANGE 返回 0 个子区间（采样率固定或不可读）", clockId);
-        return false;
-    }
-    const int maxFit = (r - 2) / 12;
-    if ((int)n > maxFit) {
-        LOGW("Clock[%d] GET_RANGE 声明 %u 个区间但只回来 %d 字节（最多 %d 个），按 %d 处理",
-             clockId, n, r, maxFit, maxFit);
-        n = (uint16_t)maxFit;
-        if (n == 0) return false;
-    }
+    if (n == 0) return false;
+    const int maxFit = (len - 2) / 12;
+    if ((int)n > maxFit) n = (uint16_t)maxFit;
+    if (n == 0) return false;
 
-    fmt->sampleRates.clear();
+    rates->clear();
+    *continuous = false;
+    *minRate = 0;
+    *maxRate = 0;
+
     for (int i = 0; i < n; i++) {
         const uint8_t *p = buf + 2 + i * 12;
         uint32_t dmin = rd32(p);
         uint32_t dmax = rd32(p + 4);
         uint32_t dres = rd32(p + 8);
+        if (dmin == 0 || dmax < dmin) continue;
         if (dmin == dmax) {
-            // 单点区间：设备用「dMIN == dMAX、dRES = 0」来表示一个离散采样率。
-            // 这是很常见的写法，不能当成连续区间吞掉。
-            fmt->sampleRates.push_back(dmin);
+            rates->push_back(dmin);
         } else if (dres == 0) {
-            // 真正的连续区间
-            fmt->continuous = true;
-            fmt->minRate = dmin;
-            fmt->maxRate = dmax;
+            *continuous = true;
+            if (*minRate == 0 || dmin < *minRate) *minRate = dmin;
+            if (dmax > *maxRate) *maxRate = dmax;
         } else {
-            for (uint32_t f = dmin; f <= dmax && fmt->sampleRates.size() < 64; f += dres) {
-                fmt->sampleRates.push_back(f);
+            for (uint32_t f = dmin; f <= dmax && rates->size() < 64; f += dres) {
+                rates->push_back(f);
             }
         }
     }
-    std::sort(fmt->sampleRates.begin(), fmt->sampleRates.end());
-    fmt->sampleRates.erase(std::unique(fmt->sampleRates.begin(), fmt->sampleRates.end()),
-                           fmt->sampleRates.end());
-    fmt->rateKnown = !fmt->sampleRates.empty() || fmt->continuous;
-
-    if (fmt->rateKnown) {
-        LOGI("Clock[%d] 支持 %zu 个采样率，范围 %u..%u",
-             clockId, fmt->sampleRates.size(),
-             fmt->sampleRates.empty() ? 0 : fmt->sampleRates.front(),
-             fmt->sampleRates.empty() ? 0 : fmt->sampleRates.back());
-    }
-    return fmt->rateKnown;
+    std::sort(rates->begin(), rates->end());
+    rates->erase(std::unique(rates->begin(), rates->end()), rates->end());
+    return !rates->empty() || *continuous;
 }
 
+bool uac_parse_volume_range_buf(const uint8_t *buf, int len,
+                                int16_t *outMin, int16_t *outMax, uint16_t *outRes) {
+    if (!buf || len < 8 || !outMin || !outMax || !outRes) return false;
+    uint16_t n = rd16(buf);
+    int maxFit = (len - 2) / 6;
+    if ((int)n > maxFit) n = (uint16_t)maxFit;
+    if (n == 0) return false;
+
+    bool found = false;
+    int16_t minV = 0;
+    int16_t maxV = 0;
+    uint16_t resV = 256;
+
+    for (int i = 0; i < n; i++) {
+        const uint8_t *p = buf + 2 + i * 6;
+        int16_t lo = (int16_t)rd16(p);
+        int16_t hi = (int16_t)rd16(p + 2);
+        uint16_t r = rd16(p + 4);
+        // 跳过 UAC 规范静音占位单点区间 0x8000 (-128dB)，避免拉偏有效步进对齐
+        if (lo == (int16_t)0x8000 && hi == (int16_t)0x8000 && n > 1) continue;
+        if (lo == (int16_t)0x8000 && hi > lo) {
+            // 部分固件把静音下限合并在单区间内，如果跨度正常则收窄到合理下限 -96dB
+            lo = (int16_t)(-96 * 256);
+        }
+        if (!found) {
+            minV = lo;
+            maxV = hi;
+            resV = (r > 0) ? r : 256;
+            found = true;
+        } else {
+            if (lo < minV) minV = lo;
+            if (hi > maxV) maxV = hi;
+            if (r > 0 && r < resV) resV = r;
+        }
+    }
+
+    if (!found || maxV <= minV) return false;
+    *outMin = minV;
+    *outMax = maxV;
+    *outRes = resV;
+    return true;
+}
+
+bool uac_alt_fits_bandwidth(const StreamAlt &alt, int speed, uint32_t rate) {
+    if (alt.dataEpMaxPacket <= 0 || alt.fmt.channels == 0 || alt.fmt.subslotSize == 0) {
+        return false;
+    }
+    const int intervalUs = uac_interval_us(speed, alt.dataEpInterval);
+    const double exactFrames = (double)rate * (double)intervalUs / 1000000.0;
+    // 异步反馈可能上浮 +1 帧（约 +1~2%），须预留至少 ceil(exactFrames) + 1 帧空间
+    const int neededFrames = (int)std::ceil(exactFrames) + 1;
+    const int neededBytes  = neededFrames * (int)alt.fmt.channels * (int)alt.fmt.subslotSize;
+    return neededBytes <= alt.dataEpMaxPacket;
+}
+
+bool uac_pick_clock_for_rate(const UacDeviceInfo &info, const StreamAlt &alt, uint32_t rate,
+                             int *outClockSourceId, int *outSelectorId, int *outSelectorPin) {
+    if (outClockSourceId) *outClockSourceId = -1;
+    if (outSelectorId)    *outSelectorId    = -1;
+    if (outSelectorPin)   *outSelectorPin   = -1;
+
+    if (alt.clockSelectorId >= 0) {
+        if (const auto *cx = info.findClockSelector(alt.clockSelectorId)) {
+            for (size_t i = 0; i < cx->pinClockIds.size(); i++) {
+                int cid = cx->pinClockIds[i];
+                const auto *cs = info.findClockSource(cid);
+                if (cs && cs->supportsRate(rate)) {
+                    if (outClockSourceId) *outClockSourceId = cid;
+                    if (outSelectorId)    *outSelectorId    = cx->id;
+                    if (outSelectorPin)   *outSelectorPin   = (int)(i + 1); // 1-based pin
+                    return true;
+                }
+            }
+            if (!cx->pinClockIds.empty()) {
+                if (outClockSourceId) *outClockSourceId = cx->pinClockIds.front();
+                if (outSelectorId)    *outSelectorId    = cx->id;
+                if (outSelectorPin)   *outSelectorPin   = 1;
+                return true;
+            }
+        }
+    }
+
+    int cid = (alt.clockSourceId >= 0) ? alt.clockSourceId : info.clockSourceId;
+    if (cid >= 0) {
+        if (outClockSourceId) *outClockSourceId = cid;
+        return true;
+    }
+    return false;
+}
+
+std::vector<uint32_t> UacDeviceInfo::allSampleRates() const {
+    std::vector<uint32_t> v;
+    for (const auto &a : alts) {
+        if (!a.fmt.isPcm) continue;
+        for (uint32_t r : a.fmt.sampleRates) {
+            if (uac_alt_fits_bandwidth(a, speed, r)) v.push_back(r);
+        }
+        if (a.fmt.continuous) {
+            for (uint32_t r : {44100u, 48000u, 88200u, 96000u, 176400u, 192000u,
+                               352800u, 384000u}) {
+                if (r >= a.fmt.minRate && r <= a.fmt.maxRate && uac_alt_fits_bandwidth(a, speed, r)) {
+                    v.push_back(r);
+                }
+            }
+        }
+    }
+    std::sort(v.begin(), v.end());
+    v.erase(std::unique(v.begin(), v.end()), v.end());
+
+    if (v.empty()) {
+        // 兜底：若时钟不可读或带宽字段偏紧，保留全部上报列表或标准列表
+        for (const auto &a : alts) {
+            if (!a.fmt.isPcm) continue;
+            for (uint32_t r : a.fmt.sampleRates) v.push_back(r);
+        }
+        std::sort(v.begin(), v.end());
+        v.erase(std::unique(v.begin(), v.end()), v.end());
+    }
+    if (v.empty()) {
+        v = {44100, 48000, 88200, 96000, 176400, 192000, 352800, 384000};
+    }
+    return v;
+}
+
+std::string uac_info_to_json(const UacDeviceInfo &info) {
+    char head[1024];
+    snprintf(head, sizeof(head),
+             "{\"uacVersion\":%d,\"vid\":\"0x%04X\",\"pid\":\"0x%04X\","
+             "\"product\":\"%s\",\"manufacturer\":\"%s\",\"serial\":\"%s\","
+             "\"acInterface\":%d,\"clockSourceId\":%d,\"clockSelectorId\":%d,\"hasClockSource\":%s,"
+             "\"hasHwVol\":%s,\"hasHwMute\":%s,\"hwVolUnitId\":%d,\"hwVolMinDb\":%.2f,\"hwVolMaxDb\":%.2f,"
+             "\"speed\":%d,\"alts\":[",
+             info.uacVersion, info.vid, info.pid,
+             json_escape(info.productName).c_str(),
+             json_escape(info.manufacturerName).c_str(),
+             json_escape(info.serialNumber).c_str(),
+             info.acInterface, info.clockSourceId, info.clockSelectorId,
+             info.hasClockSource ? "true" : "false",
+             info.hwVol.supported ? "true" : "false",
+             info.hwVol.hasMute ? "true" : "false",
+             info.hwVol.unitId,
+             info.hwVol.minDb(),
+             info.hwVol.maxDb(),
+             info.speed);
+
+    std::string s = head;
+    for (size_t i = 0; i < info.alts.size(); i++) {
+        const auto &a = info.alts[i];
+        char b[768];
+        snprintf(b, sizeof(b),
+                 "%s{\"iface\":%d,\"alt\":%d,\"ep\":\"0x%02X\",\"maxPacket\":%d,"
+                 "\"interval\":%d,\"intervalUs\":%d,"
+                 "\"feedbackEp\":\"0x%02X\",\"feedbackMaxPacket\":%d,"
+                 "\"syncType\":%d,\"bits\":%u,\"subslot\":%u,\"channels\":%u,"
+                 "\"isPcm\":%s,\"isRawData\":%s,\"clockSourceId\":%d,\"clockSelectorId\":%d,"
+                 "\"continuous\":%s,\"minRate\":%u,\"maxRate\":%u,\"rates\":[",
+                 i ? "," : "", a.interfaceNumber, a.altSetting, a.dataEpAddr,
+                 a.dataEpMaxPacket, a.dataEpInterval,
+                 uac_interval_us(info.speed, a.dataEpInterval),
+                 a.feedbackEpAddr, a.feedbackMaxPacket,
+                 a.syncType, a.fmt.bitResolution, a.fmt.subslotSize, a.fmt.channels,
+                 a.fmt.isPcm ? "true" : "false", a.fmt.isRawData ? "true" : "false",
+                 a.clockSourceId, a.clockSelectorId,
+                 a.fmt.continuous ? "true" : "false", a.fmt.minRate, a.fmt.maxRate);
+        s += b;
+        for (size_t k = 0; k < a.fmt.sampleRates.size(); k++) {
+            s += (k ? "," : "");
+            s += std::to_string(a.fmt.sampleRates[k]);
+        }
+        s += "]}";
+    }
+    s += "]}";
+    return s;
+}
+
+#ifndef UAC_HOST_TEST
 // ---------------------------------------------------------------------------
-// 主解析
+// libusb 设备读取、时钟控制与硬件音量
 // ---------------------------------------------------------------------------
+
+static std::string read_string(libusb_device_handle *h, uint8_t idx) {
+    if (idx == 0) return {};
+    unsigned char buf[256] = {0};
+    int n = libusb_get_string_descriptor_ascii(h, idx, buf, sizeof(buf) - 1);
+    if (n <= 0) return {};
+    return std::string((char *)buf, (size_t)n);
+}
+
+// 优先探测 UAC2 标准顺序 (EntityID<<8)|acIf (mode=1)，失败再回退反序 (acIf<<8)|EntityID (mode=0)
+static int detect_clock_index_mode(libusb_device_handle *h, UacDeviceInfo *info, int clockId) {
+    if (clockId < 0) return -1;
+    uint8_t buf[8] = {0};
+
+    uint16_t stdIdx = uac_make_entity_windex(clockId, info->acInterface, 1);
+    int r = libusb_control_transfer(h, 0xA1, UAC2_CS_CUR,
+                                    (uint16_t)(UAC2_SAM_FREQ_CONTROL << 8),
+                                    stdIdx, buf, 4, 800);
+    if (r >= 4) {
+        info->clockIndexMode = 1;
+        LOGI("时钟 wIndex 命中 UAC2 标准序 0x%04x (eid=%d<<8|acIf=%d)，当前 %u Hz",
+             stdIdx, clockId, info->acInterface, rd32(buf));
+        return 1;
+    }
+
+    uint16_t revIdx = uac_make_entity_windex(clockId, info->acInterface, 0);
+    if (revIdx != stdIdx) {
+        r = libusb_control_transfer(h, 0xA1, UAC2_CS_CUR,
+                                    (uint16_t)(UAC2_SAM_FREQ_CONTROL << 8),
+                                    revIdx, buf, 4, 800);
+        if (r >= 4) {
+            info->clockIndexMode = 0;
+            LOGI("时钟 wIndex 命中兼容反序 0x%04x (acIf=%d<<8|eid=%d)，当前 %u Hz",
+                 revIdx, info->acInterface, clockId, rd32(buf));
+            return 0;
+        }
+    }
+
+    info->clockIndexMode = -1;
+    LOGW("Clock[%d] 两种 wIndex 顺序均无法 GET_CUR", clockId);
+    return -1;
+}
+
+static bool uac2_query_clock_source(libusb_device_handle *h, const UacDeviceInfo &info,
+                                    AcClockSource *csrc) {
+    if (!csrc || csrc->id < 0) return false;
+    const uint16_t wValue = (uint16_t)(UAC2_SAM_FREQ_CONTROL << 8);
+    const int mode = (info.clockIndexMode >= 0) ? info.clockIndexMode : 1;
+    const uint16_t wIndex = uac_make_entity_windex(csrc->id, info.acInterface, mode);
+
+    uint32_t curRate = 0;
+    {
+        uint8_t cur[4] = {0};
+        int rc = libusb_control_transfer(h, 0xA1, UAC2_CS_CUR, wValue, wIndex,
+                                         cur, sizeof(cur), 800);
+        if (rc >= 4) {
+            curRate = rd32(cur);
+            LOGI("Clock[%d] GET_CUR = %u Hz", csrc->id, curRate);
+        } else {
+            LOGW("Clock[%d] GET_CUR 失败 r=%d (%s), wIndex=0x%04x",
+                 csrc->id, rc, libusb_strerror((libusb_error)rc), wIndex);
+        }
+    }
+
+    uint8_t buf[2 + 12 * 32] = {0};
+    int r = libusb_control_transfer(h, 0xA1, UAC2_CS_RANGE, wValue, wIndex,
+                                    buf, sizeof(buf), 1000);
+    if (r < 2) {
+        LOGW("Clock[%d] GET_RANGE 失败 r=%d (%s), wIndex=0x%04x",
+             csrc->id, r, libusb_strerror((libusb_error)r), wIndex);
+        if (curRate > 0) {
+            csrc->sampleRates = {curRate};
+            csrc->rateKnown = true;
+            return true;
+        }
+        return false;
+    }
+
+    LOGI("Clock[%d] GET_RANGE r=%d raw=%s", csrc->id, r, hexdump(buf, r, 60).c_str());
+    bool ok = uac_parse_clock_range_buf(buf, r, &csrc->sampleRates,
+                                        &csrc->continuous, &csrc->minRate, &csrc->maxRate);
+    if (!ok && curRate > 0) {
+        csrc->sampleRates = {curRate};
+        ok = true;
+    }
+    csrc->rateKnown = ok;
+    if (ok) {
+        LOGI("Clock[%d] 支持 %zu 个采样率 (%u..%u, cont=%d)",
+             csrc->id, csrc->sampleRates.size(),
+             csrc->sampleRates.empty() ? csrc->minRate : csrc->sampleRates.front(),
+             csrc->sampleRates.empty() ? csrc->maxRate : csrc->sampleRates.back(),
+             csrc->continuous ? 1 : 0);
+    }
+    return ok;
+}
+
 bool uac_parse_device(libusb_device_handle *handle, UacDeviceInfo *info, std::string *err) {
     libusb_device *dev = libusb_get_device(handle);
     if (!dev) { if (err) *err = "libusb_get_device 返回空"; return false; }
@@ -263,9 +843,6 @@ bool uac_parse_device(libusb_device_handle *handle, UacDeviceInfo *info, std::st
     }
 
     bool foundAc = false;
-    int playbackOutSourceId = -1;
-    std::vector<HardwareVolumeInfo> candidateFus;
-
     // ---------- 第一遍：音频控制接口 ----------
     for (int i = 0; i < cfg->bNumInterfaces; i++) {
         const libusb_interface &itf = cfg->interface[i];
@@ -278,101 +855,11 @@ bool uac_parse_device(libusb_device_handle *handle, UacDeviceInfo *info, std::st
             info->acInterface = d.bInterfaceNumber;
             foundAc = true;
 
-            LOGI("AC 接口 %d 的 class-specific 描述符（%d 字节）: %s",
+            LOGI("AC 接口 %d class-specific 描述符 (%d 字节): %s",
                  d.bInterfaceNumber, d.extra_length,
                  hexdump(d.extra, d.extra_length).c_str());
-
-            for_each_cs(d.extra, d.extra_length, [&](const CsDesc &cs) {
-                if (cs.type != DESCRIPTOR_CS_INTERFACE) return;
-
-                if (cs.subtype == AC_HEADER && cs.bodyLen >= 2) {
-                    // bcdADC 紧跟在 subtype 之后
-                    uint16_t bcd = rd16(cs.body);
-                    info->uacVersion = (bcd >= 0x0200) ? 2 : 1;
-                    LOGI("AC Header: bcdADC=0x%04x → UAC%d", bcd, info->uacVersion);
-                } else if (cs.subtype == AC_INPUT_TERMINAL && cs.bodyLen >= 3) {
-                    uint16_t ttype = rd16(cs.body + 1);
-                    LOGI("Input Terminal: id=%d type=0x%04x", cs.body[0], ttype);
-                } else if (cs.subtype == AC_OUTPUT_TERMINAL && cs.bodyLen >= 5) {
-                    uint16_t ttype = rd16(cs.body + 1);
-                    // UAC1: [0]bTerminalID [1..2]wTerminalType [3]bAssocTerminal [4]bSourceID
-                    // UAC2: [0]bTerminalID [1..2]wTerminalType [3]bAssocTerminal [4]bSourceID [5]bCSourceID
-                    int srcId = cs.body[4];
-                    // 0x0300..0x03FF 为输出终端（扬声器/耳机等），用于精准匹配播放通路 Feature Unit
-                    if ((ttype & 0xFF00) == 0x0300 && playbackOutSourceId < 0) {
-                        playbackOutSourceId = srcId;
-                    }
-                    LOGI("Output Terminal: id=%d type=0x%04x src=%d", cs.body[0], ttype, srcId);
-                } else if (cs.subtype == AC_FEATURE_UNIT && cs.bodyLen >= 4) {
-                    HardwareVolumeInfo fu;
-                    fu.unitId   = cs.body[0];
-                    fu.sourceId = cs.body[1];
-                    if (info->uacVersion >= 2) {
-                        // UAC2 Feature Unit: bUnitID(1) bSourceID(1) bmaControls[0..N](4 each) iFeature(1)
-                        int numCh = (cs.bodyLen - 3) / 4;
-                        for (int ch = 0; ch < numCh; ch++) {
-                            uint32_t bm = rd32(cs.body + 2 + ch * 4);
-                            bool muteCap = (bm & 0x03u) != 0;
-                            bool volCap  = ((bm >> 2) & 0x03u) != 0;
-                            if (muteCap && ch == 0) fu.hasMute = true;
-                            if (volCap) {
-                                if (ch == 0) fu.hasMaster = true;
-                                else fu.channels.push_back(ch);
-                            }
-                        }
-                    } else {
-                        // UAC1 Feature Unit: bUnitID(1) bSourceID(1) bControlSize(1) bmaControls[0..N] iFeature(1)
-                        int ctrlSize = cs.body[2];
-                        if (ctrlSize >= 1 && ctrlSize <= 4 && cs.bodyLen >= 4 + ctrlSize) {
-                            int numCh = (cs.bodyLen - 4) / ctrlSize;
-                            for (int ch = 0; ch < numCh; ch++) {
-                                uint32_t bm = cs.body[3 + ch * ctrlSize];
-                                if (ctrlSize >= 2) bm |= ((uint32_t)cs.body[3 + ch * ctrlSize + 1] << 8);
-                                if ((bm & 0x01u) && ch == 0) fu.hasMute = true;
-                                if (bm & 0x02u) {
-                                    if (ch == 0) fu.hasMaster = true;
-                                    else fu.channels.push_back(ch);
-                                }
-                            }
-                        }
-                    }
-                    LOGI("Feature Unit: id=%d src=%d masterVol=%d chVolCount=%zu mute=%d",
-                         fu.unitId, fu.sourceId, fu.hasMaster ? 1 : 0, fu.channels.size(),
-                         fu.hasMute ? 1 : 0);
-                    if (fu.hasMaster || !fu.channels.empty()) {
-                        candidateFus.push_back(fu);
-                    }
-                } else if (cs.subtype == AC_CLOCK_SOURCE && cs.bodyLen >= 1) {
-                    info->clockSourceId = cs.body[0];
-                    info->hasClockSource = true;
-                    // UAC2 Clock Source: bClockID, bmAttributes, bmControls, bAssocTerminal, iClockSource
-                    if (cs.bodyLen >= 3) info->clockSourceControls = cs.body[2];
-                    LOGI("Clock Source: id=%d bmAttributes=0x%02x bmControls=0x%02x",
-                         cs.body[0], cs.bodyLen >= 2 ? cs.body[1] : 0,
-                         cs.bodyLen >= 3 ? cs.body[2] : 0);
-                } else if (cs.subtype == AC_CLOCK_SELECTOR && cs.bodyLen >= 1) {
-                    info->clockSelectorId = cs.body[0];
-                    LOGI("Clock Selector: id=%d", cs.body[0]);
-                } else {
-                    LOGI("AC 其它实体: subtype=0x%02x len=%d body=%s",
-                         cs.subtype, cs.bodyLen + 3, hexdump(cs.body, cs.bodyLen, 32).c_str());
-                }
-            });
+            uac_parse_ac_extra(d.extra, d.extra_length, info);
         }
-    }
-
-    // 优先绑定连向播放 Output Terminal 的 Feature Unit（避免带麦小尾巴误控麦克风）
-    if (!candidateFus.empty()) {
-        const HardwareVolumeInfo *chosen = &candidateFus.front();
-        if (playbackOutSourceId >= 0) {
-            for (const auto &fu : candidateFus) {
-                if (fu.unitId == playbackOutSourceId) {
-                    chosen = &fu;
-                    break;
-                }
-            }
-        }
-        info->hwVol = *chosen;
     }
 
     if (!foundAc) {
@@ -381,9 +868,6 @@ bool uac_parse_device(libusb_device_handle *handle, UacDeviceInfo *info, std::st
         return false;
     }
 
-    // UAC1 没有 Clock Source，版本号也可能因为 header 缺失而没读到
-    if (info->uacVersion == 0) info->uacVersion = info->hasClockSource ? 2 : 1;
-
     // ---------- 第二遍：音频流接口 ----------
     for (int i = 0; i < cfg->bNumInterfaces; i++) {
         const libusb_interface &itf = cfg->interface[i];
@@ -391,65 +875,15 @@ bool uac_parse_device(libusb_device_handle *handle, UacDeviceInfo *info, std::st
             const libusb_interface_descriptor &d = itf.altsetting[j];
             if (d.bInterfaceClass != LIBUSB_CLASS_AUDIO) continue;
             if (d.bInterfaceSubClass != SUBCLASS_AUDIOSTREAMING) continue;
-            // alt 0 是零带宽（静音）配置，没有端点，跳过
             if (d.bAlternateSetting == 0 || d.bNumEndpoints == 0) continue;
 
             StreamAlt alt;
             alt.interfaceNumber = d.bInterfaceNumber;
             alt.altSetting      = d.bAlternateSetting;
 
-            // 先收 AS General 里的通道数，再收 Format Type I 的位深
-            bool sawFormat = false;
-            for_each_cs(d.extra, d.extra_length, [&](const CsDesc &cs) {
-                if (cs.type != DESCRIPTOR_CS_INTERFACE) return;
-
-                if (cs.subtype == AS_GENERAL && cs.bodyLen >= 1) {
-                    if (info->uacVersion >= 2) {
-                        // UAC2 AS Interface Header（相对 subtype 之后的偏移）:
-                        //   [0] bTerminalLink  [1] bmControls  [2] bFormatType
-                        //   [3..6] bmFormats(4)  [7] bNrChannels
-                        //   [8..11] bmChannelConfig(4)  [12] iChannelNames
-                        // 注意 bNrChannels 在 [7]，不是 [6]——[6] 是 bmFormats 的最后一个字节。
-                        if (cs.bodyLen >= 8) alt.fmt.channels = cs.body[7];
-                    }
-                    // UAC1 的通道数在后面的 Format Type I 描述符里，这里不用管
-                } else if (cs.subtype == AS_FORMAT_TYPE && cs.bodyLen >= 1) {
-                    if (cs.body[0] != FORMAT_TYPE_I) {
-                        LOGW("不是 Format Type I（bFormatType=%u），跳过", cs.body[0]);
-                        return;
-                    }
-                    if (info->uacVersion >= 2) {
-                        // UAC2 Format Type I: bFormatType(1) bSubslotSize(1) bBitResolution(1)
-                        if (cs.bodyLen >= 3) {
-                            alt.fmt.subslotSize   = cs.body[1];
-                            alt.fmt.bitResolution = cs.body[2];
-                            sawFormat = true;
-                        }
-                    } else {
-                        // UAC1 Format Type I:
-                        // bFormatType(1) bNrChannels(1) bSubframeSize(1) bBitResolution(1)
-                        // bSamFreqType(1) tSamFreq[n][3]
-                        if (cs.bodyLen >= 5) {
-                            alt.fmt.channels      = cs.body[1];
-                            alt.fmt.subslotSize   = cs.body[2];
-                            alt.fmt.bitResolution = cs.body[3];
-                            uint8_t nFreq         = cs.body[4];
-                            if (cs.bodyLen >= 5 + nFreq * 3) {
-                                for (int k = 0; k < nFreq; k++) {
-                                    const uint8_t *p = cs.body + 5 + k * 3;
-                                    uint32_t f = (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16);
-                                    if (f) alt.fmt.sampleRates.push_back(f);
-                                }
-                                std::sort(alt.fmt.sampleRates.begin(), alt.fmt.sampleRates.end());
-                                alt.fmt.rateKnown = !alt.fmt.sampleRates.empty();
-                            }
-                        }
-                        sawFormat = true;
-                    }
-                }
-            });
-
-            if (!sawFormat) continue;
+            if (!uac_parse_as_extra(d.extra, d.extra_length, info->uacVersion, &alt)) {
+                continue;
+            }
 
             // 端点：数据端点 + feedback 端点
             for (int k = 0; k < d.bNumEndpoints; k++) {
@@ -457,19 +891,17 @@ bool uac_parse_device(libusb_device_handle *handle, UacDeviceInfo *info, std::st
                 bool isIso = (ep.bmAttributes & EP_XFER_MASK) == EP_XFER_ISO;
                 if (!isIso) continue;
 
-                bool isFeedback = (ep.bmAttributes & EP_USAGE_MASK) == EP_USAGE_FEEDBACK;
+                uint8_t usage = (ep.bmAttributes & EP_USAGE_MASK);
+                bool isFeedback = (usage == EP_USAGE_FEEDBACK);
                 int  maxPacket  = ep.wMaxPacketSize & 0x7FF;
-                // high-speed 高带宽包：高 2 位是额外事务数
-                int extraTrans  = (ep.wMaxPacketSize >> 11) & 0x03;
+                int  extraTrans = (ep.wMaxPacketSize >> 11) & 0x03;
                 if (extraTrans) maxPacket *= (extraTrans + 1);
 
                 if (isFeedback) {
-                    // feedback 一定是 IN 方向（bit7=1），UAC2 下是 4 字节 16.16 定点
-                    alt.feedbackEpAddr     = ep.bEndpointAddress;
-                    alt.feedbackMaxPacket  = maxPacket;
-                    alt.feedbackInterval   = ep.bInterval;
+                    alt.feedbackEpAddr    = ep.bEndpointAddress;
+                    alt.feedbackMaxPacket = maxPacket;
+                    alt.feedbackInterval  = ep.bInterval;
                 } else if ((ep.bEndpointAddress & 0x80) == 0) {
-                    // OUT 方向 = 主机送数据给 DAC
                     alt.dataEpAddr      = ep.bEndpointAddress;
                     alt.dataEpMaxPacket = maxPacket;
                     alt.dataEpInterval  = ep.bInterval;
@@ -479,21 +911,20 @@ bool uac_parse_device(libusb_device_handle *handle, UacDeviceInfo *info, std::st
                         case EP_SYNC_SYNC:     alt.syncType = 3; break;
                         default:               alt.syncType = 1; break;  // asynchronous
                     }
+                    uac_parse_ep_extra(ep.extra, ep.extra_length, &alt);
                 }
             }
 
             if (alt.dataEpAddr < 0) continue;
 
-            // UAC2 的采样率不在描述符里，要问 Clock Source（GET_RANGE）。
-            // 但这必须等到接口被 claim 之后才能做——claim 之前控制传输
-            // 会被内核驱动挡住，返回 IO error。所以这里只占位，
-            // 真正的查询在 uac_refresh_rates() 里，由调用方在 claim 后触发。
-
-            LOGI("ALT if=%d alt=%d ep=0x%02x pkt=%d bInterval=%d (%dus) sync=%d "
-                 "bits=%u/%u ch=%u rates=%zu",
-                 alt.interfaceNumber, alt.altSetting, alt.dataEpAddr, alt.dataEpMaxPacket,
+            LOGI("ALT if=%d alt=%d link=%d ep=0x%02x pkt=%d bInt=%d(%dus) fb=0x%02x sync=%d "
+                 "bits=%u/%u ch=%u pcm=%d raw=%d rates=%zu",
+                 alt.interfaceNumber, alt.altSetting, alt.terminalLink,
+                 alt.dataEpAddr, alt.dataEpMaxPacket,
                  alt.dataEpInterval, uac_interval_us(info->speed, alt.dataEpInterval),
-                 alt.syncType, alt.fmt.bitResolution, alt.fmt.subslotSize, alt.fmt.channels,
+                 alt.feedbackEpAddr, alt.syncType,
+                 alt.fmt.bitResolution, alt.fmt.subslotSize, alt.fmt.channels,
+                 alt.fmt.isPcm ? 1 : 0, alt.fmt.isRawData ? 1 : 0,
                  alt.fmt.sampleRates.size());
 
             info->alts.push_back(alt);
@@ -506,30 +937,11 @@ bool uac_parse_device(libusb_device_handle *handle, UacDeviceInfo *info, std::st
         if (err) *err = "没找到可用的音频流 alt setting（设备可能只支持 USB Audio 之外的模式）";
         return false;
     }
+
+    uac_resolve_topology(info);
+    LOGI("拓扑解析完成: primaryClock=%d selector=%d hwVolFu=%d",
+         info->clockSourceId, info->clockSelectorId, info->hwVol.unitId);
     return true;
-}
-
-std::vector<uint32_t> UacDeviceInfo::allSampleRates() const {
-    std::vector<uint32_t> v;
-    for (const auto &a : alts) {
-        for (uint32_t r : a.fmt.sampleRates) v.push_back(r);
-        if (a.fmt.continuous) {
-            // 连续区间只放常见几个，UI 上够用
-            for (uint32_t r : {44100u, 48000u, 88200u, 96000u, 176400u, 192000u,
-                               352800u, 384000u}) {
-                if (r >= a.fmt.minRate && r <= a.fmt.maxRate) v.push_back(r);
-            }
-        }
-    }
-    std::sort(v.begin(), v.end());
-    v.erase(std::unique(v.begin(), v.end()), v.end());
-
-    // 有些设备不支持 GET_RANGE（时钟不可读），这时给一组常见值兜底。
-    // 真正能不能用要靠 SET_CUR 的返回值判断——设备会拒绝不支持的值。
-    if (v.empty()) {
-        v = {44100, 48000, 88200, 96000, 176400, 192000, 352800, 384000};
-    }
-    return v;
 }
 
 std::vector<UacDeviceEntry> uac_enumerate(libusb_context *ctx) {
@@ -567,7 +979,6 @@ std::vector<UacDeviceEntry> uac_enumerate(libusb_context *ctx) {
         e.busNumber     = libusb_get_bus_number(d);
         e.deviceAddress = libusb_get_device_address(d);
 
-        // 枚举阶段只能开设备才能读字符串，但没权限会失败，失败就留空
         libusb_device_handle *h = nullptr;
         if (libusb_open(d, &h) == 0 && h) {
             e.productName      = read_string(h, dd.iProduct);
@@ -580,61 +991,6 @@ std::vector<UacDeviceEntry> uac_enumerate(libusb_context *ctx) {
     return out;
 }
 
-std::string uac_info_to_json(const UacDeviceInfo &info) {
-    char head[768];
-    snprintf(head, sizeof(head),
-             "{\"uacVersion\":%d,\"vid\":\"0x%04X\",\"pid\":\"0x%04X\","
-             "\"product\":\"%s\",\"manufacturer\":\"%s\",\"serial\":\"%s\","
-             "\"acInterface\":%d,\"clockSourceId\":%d,\"hasClockSource\":%s,"
-             "\"hasHwVol\":%s,\"hwVolUnitId\":%d,\"hwVolMinDb\":%.2f,\"hwVolMaxDb\":%.2f,"
-             "\"speed\":%d,\"alts\":[",
-             info.uacVersion, info.vid, info.pid,
-             json_escape(info.productName).c_str(),
-             json_escape(info.manufacturerName).c_str(),
-             json_escape(info.serialNumber).c_str(),
-             info.acInterface, info.clockSourceId,
-             info.hasClockSource ? "true" : "false",
-             info.hwVol.supported ? "true" : "false",
-             info.hwVol.unitId,
-             info.hwVol.minDb(),
-             info.hwVol.maxDb(),
-             info.speed);
-
-    std::string s = head;
-    for (size_t i = 0; i < info.alts.size(); i++) {
-        const auto &a = info.alts[i];
-        char b[768];
-        snprintf(b, sizeof(b),
-                 "%s{\"iface\":%d,\"alt\":%d,\"ep\":\"0x%02X\",\"maxPacket\":%d,"
-                 "\"interval\":%d,\"intervalUs\":%d,"
-                 "\"feedbackEp\":\"0x%02X\",\"feedbackMaxPacket\":%d,"
-                 "\"syncType\":%d,\"bits\":%u,\"subslot\":%u,\"channels\":%u,"
-                 "\"continuous\":%s,\"minRate\":%u,\"maxRate\":%u,\"rates\":[",
-                 i ? "," : "", a.interfaceNumber, a.altSetting, a.dataEpAddr,
-                 a.dataEpMaxPacket, a.dataEpInterval,
-                 uac_interval_us(info.speed, a.dataEpInterval),
-                 a.feedbackEpAddr, a.feedbackMaxPacket,
-                 a.syncType, a.fmt.bitResolution, a.fmt.subslotSize, a.fmt.channels,
-                 a.fmt.continuous ? "true" : "false", a.fmt.minRate, a.fmt.maxRate);
-        s += b;
-        for (size_t k = 0; k < a.fmt.sampleRates.size(); k++) {
-            s += (k ? "," : "");
-            s += std::to_string(a.fmt.sampleRates[k]);
-        }
-        s += "]}";
-    }
-    s += "]}";
-    return s;
-}
-
-// ---------------------------------------------------------------------------
-// 接口 claim
-//
-// 关键：Android 上 USB 音频设备会被内核 snd-usb-audio 驱动自动绑定。
-// 不 detach 并 claim，所有 class-specific 控制请求都会返回 IO error，
-// alt setting 也切不动，iso 端点更无法提交。
-// libusb_claim_interface 内部会尝试 USBDEVFS_DISCONNECT_CLAIM 来踢掉内核驱动。
-// ---------------------------------------------------------------------------
 bool uac_claim_interfaces(libusb_device_handle *handle, const UacDeviceInfo &info,
                           std::string *err) {
     if (info.acInterface >= 0) {
@@ -649,14 +1005,10 @@ bool uac_claim_interfaces(libusb_device_handle *handle, const UacDeviceInfo &inf
         LOGI("已 claim AC 接口 %d", info.acInterface);
     }
 
-    // 把所有 streaming 接口都 claim 掉（同一接口号只 claim 一次）
-    std::vector<int> done;
+    std::set<int> done;
     for (const auto &a : info.alts) {
         if (a.interfaceNumber < 0) continue;
-        bool already = false;
-        for (int d : done) if (d == a.interfaceNumber) { already = true; break; }
-        if (already) continue;
-        done.push_back(a.interfaceNumber);
+        if (!done.insert(a.interfaceNumber).second) continue;
 
         int r = libusb_claim_interface(handle, a.interfaceNumber);
         if (r != 0) {
@@ -672,46 +1024,65 @@ bool uac_claim_interfaces(libusb_device_handle *handle, const UacDeviceInfo &inf
 }
 
 void uac_release_interfaces(libusb_device_handle *handle, const UacDeviceInfo &info) {
+    std::set<int> released;
     for (const auto &a : info.alts) {
-        libusb_release_interface(handle, a.interfaceNumber);
+        if (a.interfaceNumber >= 0 && released.insert(a.interfaceNumber).second) {
+            libusb_release_interface(handle, a.interfaceNumber);
+        }
     }
-    if (info.acInterface >= 0) {
+    if (info.acInterface >= 0 && released.insert(info.acInterface).second) {
         libusb_release_interface(handle, info.acInterface);
     }
 }
 
-// ---------------------------------------------------------------------------
-// claim 之后再查询采样率
-//
-// 描述符里没有 UAC2 的采样率，必须 GET_RANGE 问时钟实体。
-// 而控制传输要求接口已经从内核驱动手里抢过来，否则一律 IO error。
-// 所以这个函数必须在 uac_claim_interfaces() 之后调用。
-// ---------------------------------------------------------------------------
 void uac_refresh_rates(libusb_device_handle *handle, UacDeviceInfo *info) {
     if (!info || info->uacVersion < 2 || !info->hasClockSource) return;
-    if (info->clockSourceId < 0) return;
+
+    int probeCid = (info->clockSourceId >= 0) ? info->clockSourceId
+                   : (!info->clockSources.empty() ? info->clockSources.front().id : -1);
+    if (probeCid < 0) return;
 
     if (info->clockIndexMode < 0) {
-        detect_clock_index_mode(handle, info);
+        detect_clock_index_mode(handle, info, probeCid);
     }
 
+    // 1. 查询每个关联 ClockSource 的支持采样率（同 ID 只查一次，避免重复控制传输）
+    for (auto &csrc : info->clockSources) {
+        if (!csrc.rateKnown) {
+            uac2_query_clock_source(handle, *info, &csrc);
+        }
+    }
+
+    // 2. 把每个 alt 可达的所有 ClockSource 采样率合并到 alt.fmt
     for (auto &a : info->alts) {
         if (a.fmt.rateKnown) continue;
-        bool ok = uac2_query_clock_range(handle, *info, &a.fmt);
-        if (ok) {
-            LOGI("ALT if=%d alt=%d 采样率查询成功: %zu 个",
-                 a.interfaceNumber, a.altSetting, a.fmt.sampleRates.size());
+        std::vector<int> cids;
+        if (a.clockSelectorId >= 0) {
+            if (const auto *cx = info->findClockSelector(a.clockSelectorId)) {
+                cids = cx->pinClockIds;
+            }
         }
+        if (cids.empty() && a.clockSourceId >= 0) {
+            cids.push_back(a.clockSourceId);
+        }
+
+        for (int cid : cids) {
+            const auto *cs = info->findClockSource(cid);
+            if (!cs || !cs->rateKnown) continue;
+            for (uint32_t f : cs->sampleRates) a.fmt.sampleRates.push_back(f);
+            if (cs->continuous) {
+                a.fmt.continuous = true;
+                if (a.fmt.minRate == 0 || cs->minRate < a.fmt.minRate) a.fmt.minRate = cs->minRate;
+                if (cs->maxRate > a.fmt.maxRate) a.fmt.maxRate = cs->maxRate;
+            }
+        }
+        std::sort(a.fmt.sampleRates.begin(), a.fmt.sampleRates.end());
+        a.fmt.sampleRates.erase(std::unique(a.fmt.sampleRates.begin(), a.fmt.sampleRates.end()),
+                                a.fmt.sampleRates.end());
+        a.fmt.rateKnown = !a.fmt.sampleRates.empty() || a.fmt.continuous;
     }
 }
 
-// ---------------------------------------------------------------------------
-// 时钟控制请求诊断
-//
-// 有些设备的 Clock Source 对标准参数返回 STALL，需要试探哪种 wIndex 编码可用。
-// UAC2 规范里 wIndex 是「高字节 interface、低字节 Entity ID」，
-// 但实现上常见的变体有：只放 Entity ID、把两者颠倒、或者用 streaming 接口号。
-// ---------------------------------------------------------------------------
 void uac_diagnose_clock(libusb_device_handle *h, const UacDeviceInfo &info) {
     if (info.uacVersion < 2 || info.clockSourceId < 0) {
         LOGI("诊断跳过：不是 UAC2 或没有 Clock Source");
@@ -722,13 +1093,11 @@ void uac_diagnose_clock(libusb_device_handle *h, const UacDeviceInfo &info) {
 
     struct T { uint8_t rt; uint8_t req; uint16_t val; uint16_t idx; const char *name; };
     const T tries[] = {
+        {0xA1, 0x01, 0x0100, (uint16_t)((eid << 8) | acif), "GET_CUR  eid<<8|acIf"},
         {0xA1, 0x01, 0x0100, (uint16_t)((acif << 8) | eid), "GET_CUR  acIf<<8|eid"},
         {0xA1, 0x01, 0x0100, (uint16_t)eid,                 "GET_CUR  eid"},
-        {0xA1, 0x01, 0x0100, (uint16_t)((eid << 8) | acif), "GET_CUR  eid<<8|acIf"},
-        {0xA1, 0x01, 0x0100, (uint16_t)((3 << 8) | eid),    "GET_CUR  asIf<<8|eid"},
-        {0xA1, 0x01, 0x0100, 0x0000,                        "GET_CUR  idx=0"},
+        {0xA1, 0x02, 0x0100, (uint16_t)((eid << 8) | acif), "GET_RANGE eid<<8|acIf"},
         {0xA1, 0x02, 0x0100, (uint16_t)((acif << 8) | eid), "GET_RANGE acIf<<8|eid"},
-        {0xA1, 0x02, 0x0100, (uint16_t)eid,                 "GET_RANGE eid"},
     };
 
     uint8_t buf[64];
@@ -744,19 +1113,6 @@ void uac_diagnose_clock(libusb_device_handle *h, const UacDeviceInfo &info) {
     }
 }
 
-// ---------------------------------------------------------------------------
-// 硬件音量控制（UAC1 / UAC2 Feature Unit）
-// ---------------------------------------------------------------------------
-
-static uint16_t fu_windex(const UacDeviceInfo &info, int mode) {
-    const uint16_t uid  = (uint16_t)(info.hwVol.unitId & 0xFF);
-    const uint16_t acif = (uint16_t)(info.acInterface & 0xFF);
-    // mode=1: (unitId<<8)|acIf（UAC2 规范实际上高字节就是 Entity ID，MOONRIVER 3 也是这种）
-    // mode=0: (acIf<<8)|unitId
-    if (mode == 1) return (uint16_t)((uid << 8) | acif);
-    return (uint16_t)((acif << 8) | uid);
-}
-
 bool uac_probe_hardware_volume(libusb_device_handle *handle, UacDeviceInfo *info) {
     if (!handle || !info) return false;
     auto &fv = info->hwVol;
@@ -770,16 +1126,17 @@ bool uac_probe_hardware_volume(libusb_device_handle *handle, UacDeviceInfo *info
     const uint16_t wValue = (uint16_t)((UAC_FU_VOLUME_CONTROL << 8) | (probeCh & 0xFF));
     const uint8_t getCurReq = (info->uacVersion >= 2) ? UAC2_CS_CUR : UAC1_GET_CUR;
 
-    // 两种 wIndex 顺序都试一遍，优先试与 clockIndexMode 一致的那种（默认先试 1: uid<<8|acIf）
+    // 优先标准序 mode=1 (uid<<8|acIf)，若时钟已探测出 mode=0 则顺应时钟
     int order[2] = {1, 0};
     if (info->clockIndexMode == 0) {
-        order[0] = 0; order[1] = 1;
+        order[0] = 0;
+        order[1] = 1;
     }
 
     uint8_t curBuf[2] = {0, 0};
     int matchedMode = -1;
     for (int m : order) {
-        uint16_t wIdx = fu_windex(*info, m);
+        uint16_t wIdx = uac_make_entity_windex(fv.unitId, info->acInterface, m);
         int r = libusb_control_transfer(handle, 0xA1, getCurReq, wValue, wIdx, curBuf, 2, 800);
         if (r >= 2) {
             matchedMode = m;
@@ -794,41 +1151,26 @@ bool uac_probe_hardware_volume(libusb_device_handle *handle, UacDeviceInfo *info
     }
 
     fv.wIndexMode = matchedMode;
-    const uint16_t wIdx = fu_windex(*info, matchedMode);
+    const uint16_t wIdx = uac_make_entity_windex(fv.unitId, info->acInterface, matchedMode);
 
     if (info->uacVersion >= 2) {
-        // UAC2 GET_RANGE: wNumSubRanges(2) + N * { wMIN(2), wMAX(2), wRES(2) }
         uint8_t rbuf[2 + 6 * 16] = {0};
         int r = libusb_control_transfer(handle, 0xA1, UAC2_CS_RANGE, wValue, wIdx,
                                         rbuf, sizeof(rbuf), 1000);
-        if (r >= 8) {
-            uint16_t n = rd16(rbuf);
-            int maxFit = (r - 2) / 6;
-            if ((int)n > maxFit) n = (uint16_t)maxFit;
-            if (n > 0) {
-                int16_t minV = (int16_t)rd16(rbuf + 2);
-                int16_t maxV = (int16_t)rd16(rbuf + 4);
-                uint16_t resV = rd16(rbuf + 6);
-                for (int i = 1; i < n; i++) {
-                    const uint8_t *p = rbuf + 2 + i * 6;
-                    int16_t lo = (int16_t)rd16(p);
-                    int16_t hi = (int16_t)rd16(p + 2);
-                    if (lo < minV) minV = lo;
-                    if (hi > maxV) maxV = hi;
-                }
-                // 部分 DAC 用 0x8000 (-128dB) 表示静音下限，保留真实范围
-                fv.minRaw = minV;
-                fv.maxRaw = maxV;
-                fv.resRaw = resV > 0 ? resV : 256;
-            }
+        int16_t minV = fv.minRaw, maxV = fv.maxRaw;
+        uint16_t resV = fv.resRaw;
+        if (r >= 8 && uac_parse_volume_range_buf(rbuf, r, &minV, &maxV, &resV)) {
+            fv.minRaw = minV;
+            fv.maxRaw = maxV;
+            fv.resRaw = resV;
         } else {
-            LOGW("FU[%d] UAC2 GET_RANGE 失败 (%s)，使用默认 -60..0 dB",
-                 fv.unitId, libusb_strerror((libusb_error)r));
+            LOGW("FU[%d] UAC2 GET_RANGE 失败或异常 (r=%d)，使用默认 -60..0 dB", fv.unitId, r);
         }
     } else {
         uint8_t b[2];
         if (libusb_control_transfer(handle, 0xA1, UAC1_GET_MIN, wValue, wIdx, b, 2, 800) >= 2) {
-            fv.minRaw = (int16_t)rd16(b);
+            int16_t v = (int16_t)rd16(b);
+            fv.minRaw = (v == (int16_t)0x8000) ? (int16_t)(-96 * 256) : v;
         }
         if (libusb_control_transfer(handle, 0xA1, UAC1_GET_MAX, wValue, wIdx, b, 2, 800) >= 2) {
             fv.maxRaw = (int16_t)rd16(b);
@@ -845,19 +1187,41 @@ bool uac_probe_hardware_volume(libusb_device_handle *handle, UacDeviceInfo *info
     }
 
     fv.supported = true;
-    LOGI("硬件音量已就绪: FU[%d] wIndex=0x%04x (%s), master=%d chCount=%zu, "
+    LOGI("硬件音量已就绪: FU[%d] wIndex=0x%04x (%s), master=%d ch=%zu mute=%d, "
          "范围 %.2f..%.2f dB (step %.2f dB), 当前 %.2f dB",
          fv.unitId, wIdx, matchedMode == 1 ? "uid<<8|acIf" : "acIf<<8|uid",
-         fv.hasMaster ? 1 : 0, fv.channels.size(),
+         fv.hasMaster ? 1 : 0, fv.channels.size(), fv.hasMute ? 1 : 0,
          fv.minDb(), fv.maxDb(), (double)fv.resRaw / 256.0, fv.curDb());
     return true;
+}
+
+static void send_hardware_mute(libusb_device_handle *handle, const UacDeviceInfo &info,
+                               uint16_t wIdx, uint8_t setCurReq, bool mute) {
+    const auto &fv = info.hwVol;
+    if (!fv.hasMute) return;
+    uint8_t val = mute ? 1 : 0;
+    if (fv.hasMasterMute) {
+        uint16_t wVal = (uint16_t)((UAC_FU_MUTE_CONTROL << 8) | 0);
+        int r = libusb_control_transfer(handle, 0x21, setCurReq, wVal, wIdx, &val, 1, 500);
+        if (r < 0) {
+            LOGW("硬件 Mute(master=%d) 失败: %s", mute ? 1 : 0, libusb_strerror((libusb_error)r));
+        }
+    } else {
+        for (int ch : fv.muteChannels) {
+            uint16_t wVal = (uint16_t)((UAC_FU_MUTE_CONTROL << 8) | (ch & 0xFF));
+            int r = libusb_control_transfer(handle, 0x21, setCurReq, wVal, wIdx, &val, 1, 500);
+            if (r < 0) {
+                LOGW("硬件 Mute(ch=%d, mute=%d) 失败: %s", ch, mute ? 1 : 0, libusb_strerror((libusb_error)r));
+            }
+        }
+    }
 }
 
 bool uac_set_hardware_volume_db(libusb_device_handle *handle, UacDeviceInfo *info,
                                 double db, bool mute) {
     if (!handle || !info || !info->hwVol.supported) return false;
     auto &fv = info->hwVol;
-    const uint16_t wIdx = fu_windex(*info, fv.wIndexMode);
+    const uint16_t wIdx = uac_make_entity_windex(fv.unitId, info->acInterface, fv.wIndexMode);
     const uint8_t setCurReq = (info->uacVersion >= 2) ? UAC2_CS_CUR : UAC1_SET_CUR;
 
     int16_t targetRaw = fv.minRaw;
@@ -875,6 +1239,11 @@ bool uac_set_hardware_volume_db(libusb_device_handle *handle, UacDeviceInfo *inf
         if (raw32 < fv.minRaw) raw32 = fv.minRaw;
         if (raw32 > fv.maxRaw) raw32 = fv.maxRaw;
         targetRaw = (int16_t)raw32;
+    }
+
+    // 若要静音，先拉硬件静音开关防漏音再降到最低音量
+    if (mute) {
+        send_hardware_mute(handle, *info, wIdx, setCurReq, true);
     }
 
     uint8_t data[2] = {
@@ -901,10 +1270,17 @@ bool uac_set_hardware_volume_db(libusb_device_handle *handle, UacDeviceInfo *inf
         }
     }
 
+    // 若要取消静音，务必先写好安全音量再解除硬件静音（防瞬间满幅爆音）
+    if (!mute) {
+        send_hardware_mute(handle, *info, wIdx, setCurReq, false);
+    }
+
     if (allOk) {
         fv.curRaw = targetRaw;
+        fv.muted  = mute;
         LOGI("硬件音量已设为 %.2f dB (raw=0x%04x, mute=%d)",
              fv.curDb(), (uint16_t)targetRaw, mute ? 1 : 0);
     }
     return allOk;
 }
+#endif

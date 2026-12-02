@@ -1,9 +1,9 @@
 // JNI 桥：把 UAC 能力与无锁 PCM 环形缓冲暴露给 Kotlin
 //
-// 分层原则（与 HiBy 一致）：
-//   - 设备枚举 / 权限申请 → Kotlin 的 UsbManager
-//   - fd 之后的一切      → native + libusb
-// 注意：保留 gLock 保护设备生命周期，高频 PCM 写入通过 shared_ptr 副本脱离锁执行。
+// 锁分层架构：
+//   - gDeviceLock：仅保护慢速设备控制面（open / close / start / stop / USB Control Transfer）
+//   - gPcmSrcLock：仅保护微秒级 gPcmSrc shared_ptr 拷贝与交换，绝不跨越任何 USB I/O
+//   → 高频 nativeWritePcm / nativeGetPcmState / nativeFlushPcm 彻底不被 800ms 硬件音量控制阻塞！
 #include "pcm_ring_buffer.h"
 #include "uac_stream.h"
 
@@ -17,7 +17,9 @@ extern AudioSource *create_test_tone(double freqHz, int durationSec, double ampl
 
 namespace {
 
-std::mutex                              gLock;
+std::mutex                              gDeviceLock;
+std::mutex                              gPcmSrcLock;
+
 libusb_context                         *gCtx       = nullptr;
 libusb_device_handle                   *gHandle    = nullptr;
 UacDeviceInfo                           gInfo;
@@ -28,13 +30,28 @@ AudioSource                            *gToneSrc   = nullptr;
 std::shared_ptr<PcmRingBufferSource>    gPcmSrc;
 int                                     gWrappedFd = -1;
 
-// 保存当前软件音量与护耳上限，防止新建流/切采样率瞬间闪回满幅 1.0
+// 缓存软件音量与硬件音量目标状态：
+// 防止新建流 / 切采样率瞬间（尤其 CS43131/ES9281 固件复位 0dB）发生炸耳！
 double                                  gSwVolDb   = -45.0;
 bool                                    gSwVolMute = false;
 double                                  gSwMaxDb   = -24.0;
 
+bool                                    gHwVolValid = false;
+double                                  gHwVolDb    = -45.0;
+bool                                    gHwVolMute  = false;
+
 jstring to_jstring(JNIEnv *env, const std::string &s) {
     return env->NewStringUTF(s.c_str());
+}
+
+std::shared_ptr<PcmRingBufferSource> get_pcm_src() {
+    std::lock_guard<std::mutex> lk(gPcmSrcLock);
+    return gPcmSrc;
+}
+
+void set_pcm_src(std::shared_ptr<PcmRingBufferSource> next) {
+    std::lock_guard<std::mutex> lk(gPcmSrcLock);
+    gPcmSrc = std::move(next);
 }
 
 bool ensure_ctx() {
@@ -52,33 +69,60 @@ bool ensure_ctx() {
     return true;
 }
 
-// 挑选最匹配的 alt setting：
-//   preferredSubslot == 0 时自动选最高位深；
-//   preferredSubslot == 3/4 时优先精确匹配该容器位深（兼容某些不认 32bit 的便携 DAC）。
-const StreamAlt *pick_alt(uint32_t rate, int preferredChannels = 2, int preferredSubslot = 0) {
-    const StreamAlt *best = nullptr;
-    int bestScore = -1;
-    for (const auto &a : gInfo.alts) {
-        if (!uac_supports_rate(a, rate)) continue;
-        int score = 0;
-        if ((int)a.fmt.channels == preferredChannels) score += 1000;
-        else if (a.fmt.channels >= 2) score += 500;
-        else score += (int)a.fmt.channels * 100;
-
-        if (preferredSubslot > 0 && (int)a.fmt.subslotSize == preferredSubslot) {
-            score += 200;
-        }
-        score += (int)a.fmt.subslotSize * 20;
-        score += (int)a.fmt.bitResolution;
-
-        if (!best || score > bestScore) {
-            best = &a;
-            bestScore = score;
-        }
+const char *speed_label(int speed) {
+    switch (speed) {
+        case LIBUSB_SPEED_LOW:   return "LS";
+        case LIBUSB_SPEED_FULL:  return "FS";
+        case LIBUSB_SPEED_HIGH:  return "HS";
+        case LIBUSB_SPEED_SUPER: return "SS";
+        default:                 return "UNK";
     }
-    return best;
 }
 
+int urbs_for_buffer_ms(int bufferMs) {
+    if (bufferMs <= 120) return UacStream::kMinUrbs;      // 4 URB (~16ms 低延迟)
+    if (bufferMs <= 220) return UacStream::kDefaultUrbs;  // 6 URB (~24ms 平衡抗息屏)
+    return UacStream::kMaxUrbs;                           // 8 URB (~32ms 高稳定)
+}
+
+// 挑选最匹配的 PCM alt setting：
+//   1. 严格要求 isPcm == true（彻底拦截 DSD RAW_DATA 等非 PCM alt，防满幅白噪）
+//   2. 严格校验 maxPacket 带宽能否容纳目标采样率（先带校验选，实在没有再宽松兜底）
+const StreamAlt *pick_alt(uint32_t rate, int preferredChannels = 2, int preferredSubslot = 0) {
+    auto selectBest = [&](bool checkBandwidth) -> const StreamAlt * {
+        const StreamAlt *best = nullptr;
+        int bestScore = -1;
+        for (const auto &a : gInfo.alts) {
+            if (!a.fmt.isPcm) continue;
+            if (!uac_supports_rate(a, rate)) continue;
+            if (checkBandwidth && !uac_alt_fits_bandwidth(a, gInfo.speed, rate)) continue;
+
+            int score = 0;
+            if ((int)a.fmt.channels == preferredChannels) score += 1000;
+            else if (a.fmt.channels >= 2) score += 500;
+            else score += (int)a.fmt.channels * 100;
+
+            if (preferredSubslot > 0 && (int)a.fmt.subslotSize == preferredSubslot) {
+                score += 200;
+            }
+            // 优先选带异步 Feedback 端点的 alt（时钟抖动最小）
+            if (a.feedbackEpAddr >= 0 && a.syncType == 1) score += 50;
+            score += (int)a.fmt.subslotSize * 20;
+            score += (int)a.fmt.bitResolution;
+
+            if (!best || score > bestScore) {
+                best = &a;
+                bestScore = score;
+            }
+        }
+        return best;
+    };
+
+    if (const StreamAlt *strict = selectBest(true)) return strict;
+    return selectBest(false);
+}
+
+// 必须在持有 gDeviceLock 时调用
 void stop_and_release() {
     gStream.stop();
     gStream.setSource(nullptr);
@@ -86,17 +130,23 @@ void stop_and_release() {
         delete gToneSrc;
         gToneSrc = nullptr;
     }
-    gPcmSrc.reset();
+    set_pcm_src(nullptr);
+}
+
+// 必须在持有 gDeviceLock 时调用：切 alt/rate 后立刻重锁硬件音量，防部分 DAC 固件自动复位 0dB 炸耳
+void relock_hardware_volume_if_needed() {
+    if (gHandle && gInfo.hwVol.supported && gHwVolValid) {
+        uac_set_hardware_volume_db(gHandle, &gInfo, gHwVolDb, gHwVolMute);
+    }
 }
 
 }  // namespace
 
 extern "C" {
 
-// 用 UsbManager 授权后的 fd 打开设备，返回描述符解析结果（JSON）
 JNIEXPORT jstring JNICALL
 Java_com_sonify_player_usb_UsbAudioNative_nativeOpen(JNIEnv *env, jclass, jint fd) {
-    std::lock_guard<std::mutex> lk(gLock);
+    std::lock_guard<std::mutex> lk(gDeviceLock);
 
     if (gHandle) {
         stop_and_release();
@@ -108,6 +158,8 @@ Java_com_sonify_player_usb_UsbAudioNative_nativeOpen(JNIEnv *env, jclass, jint f
         close(gWrappedFd);
         gWrappedFd = -1;
     }
+    gHwVolValid = false;
+
     if (fd < 0) return to_jstring(env, "ERROR: fd 无效");
     if (!ensure_ctx()) return to_jstring(env, "ERROR: libusb 初始化失败");
 
@@ -144,18 +196,18 @@ Java_com_sonify_player_usb_UsbAudioNative_nativeOpen(JNIEnv *env, jclass, jint f
 
     std::string claimErr;
     if (!uac_claim_interfaces(h, gInfo, &claimErr)) {
-        LOGW("libusb claim 未成功（%s），改用 Java 侧已 detach 的接口继续", claimErr.c_str());
+        LOGW("libusb claim 未完全成功（%s），继续使用 Java 侧已 detach 接口", claimErr.c_str());
     } else {
-        LOGI("libusb 已自行 claim 全部音频接口");
+        LOGI("libusb 已 claim 全部播放音频接口");
     }
 
     uac_refresh_rates(h, &gInfo);
-
-    // 探测 Feature Unit 硬件音量能力（必须在 claim 之后执行）
     uac_probe_hardware_volume(h, &gInfo);
 
     bool anyKnown = false;
-    for (const auto &a : gInfo.alts) if (a.fmt.rateKnown) anyKnown = true;
+    for (const auto &a : gInfo.alts) {
+        if (a.fmt.isPcm && a.fmt.rateKnown) anyKnown = true;
+    }
     if (!anyKnown) uac_diagnose_clock(h, gInfo);
 
     return to_jstring(env, uac_info_to_json(gInfo));
@@ -163,7 +215,7 @@ Java_com_sonify_player_usb_UsbAudioNative_nativeOpen(JNIEnv *env, jclass, jint f
 
 JNIEXPORT jstring JNICALL
 Java_com_sonify_player_usb_UsbAudioNative_nativeSupportedRates(JNIEnv *env, jclass) {
-    std::lock_guard<std::mutex> lk(gLock);
+    std::lock_guard<std::mutex> lk(gDeviceLock);
     if (!gHandle) return to_jstring(env, "");
     std::string s;
     for (uint32_t r : gInfo.allSampleRates()) {
@@ -175,45 +227,45 @@ Java_com_sonify_player_usb_UsbAudioNative_nativeSupportedRates(JNIEnv *env, jcla
 
 JNIEXPORT jboolean JNICALL
 Java_com_sonify_player_usb_UsbAudioNative_nativeSetRate(JNIEnv *, jclass, jint rate) {
-    std::lock_guard<std::mutex> lk(gLock);
+    std::lock_guard<std::mutex> lk(gDeviceLock);
     if (!gHandle) return JNI_FALSE;
 
     if (gStream.running()) stop_and_release();
 
     const StreamAlt *a = pick_alt((uint32_t)rate);
     if (!a) {
-        LOGE("没有 alt setting 支持 %d Hz", rate);
+        LOGE("没有 PCM alt setting 支持 %d Hz", rate);
         return JNI_FALSE;
     }
     if (!uac_set_alt(gHandle, a->interfaceNumber, a->altSetting)) return JNI_FALSE;
     if (!uac_set_sample_rate(gHandle, gInfo, *a, (uint32_t)rate)) return JNI_FALSE;
+    relock_hardware_volume_if_needed();
     gAlt  = *a;
     gRate = (uint32_t)rate;
     return JNI_TRUE;
 }
 
-// M1 正弦波测试音（工程诊断页保留）
 JNIEXPORT jboolean JNICALL
 Java_com_sonify_player_usb_UsbAudioNative_nativePlayTone(JNIEnv *, jclass,
                                                        jdouble freq, jint seconds,
                                                        jint sampleRate,
                                                        jdouble amplitude) {
-    std::lock_guard<std::mutex> lk(gLock);
+    std::lock_guard<std::mutex> lk(gDeviceLock);
     if (!gHandle) return JNI_FALSE;
 
     stop_and_release();
 
     const StreamAlt *a = pick_alt((uint32_t)sampleRate);
     if (!a) {
-        LOGE("没有 alt setting 支持 %d Hz", sampleRate);
+        LOGE("没有 PCM alt setting 支持 %d Hz", sampleRate);
         return JNI_FALSE;
     }
 
     if (!uac_set_alt(gHandle, a->interfaceNumber, a->altSetting)) return JNI_FALSE;
-
     if (!uac_set_sample_rate(gHandle, gInfo, *a, (uint32_t)sampleRate)) {
-        LOGW("SET_CUR 采样率 %d 失败，按自适应时钟处理：直接以该速率排包发送", sampleRate);
+        LOGW("SET_CUR 采样率 %d 失败，按自适应时钟继续", sampleRate);
     }
+    relock_hardware_volume_if_needed();
 
     gAlt  = *a;
     gRate = (uint32_t)sampleRate;
@@ -222,7 +274,8 @@ Java_com_sonify_player_usb_UsbAudioNative_nativePlayTone(JNIEnv *, jclass,
     gStream.setSource(gToneSrc);
     gStream.setFeedbackControlEnabled(true);
 
-    if (!gStream.start(gCtx, gHandle, *a, (uint32_t)sampleRate, a->fmt.subslotSize)) {
+    if (!gStream.start(gCtx, gHandle, *a, (uint32_t)sampleRate, a->fmt.subslotSize,
+                       UacStream::kDefaultUrbs)) {
         delete gToneSrc;
         gToneSrc = nullptr;
         gStream.setSource(nullptr);
@@ -232,20 +285,21 @@ Java_com_sonify_player_usb_UsbAudioNative_nativePlayTone(JNIEnv *, jclass,
 }
 
 // ---------------------------------------------------------------------------
-// M2：真实文件 PCM 流接口（供 UacAudioSink 调用）
+// M2/M3 真实 PCM 流接口（含按需兜底重采样、零窗口护耳重锁与动态多 URB）
 // ---------------------------------------------------------------------------
 
 JNIEXPORT jboolean JNICALL
 Java_com_sonify_player_usb_UsbAudioNative_nativeStartPcmStream(
         JNIEnv *, jclass,
         jint sampleRate,
+        jint inputSampleRate,
         jint channels,
         jint preferredSubslot,
         jint bufferMs,
         jboolean fadeEnabled,
         jboolean feedbackEnabled,
         jboolean resetAlt) {
-    std::lock_guard<std::mutex> lk(gLock);
+    std::lock_guard<std::mutex> lk(gDeviceLock);
     if (!gHandle) {
         LOGE("nativeStartPcmStream: 设备未打开");
         return JNI_FALSE;
@@ -257,11 +311,12 @@ Java_com_sonify_player_usb_UsbAudioNative_nativeStartPcmStream(
     const StreamAlt *a = pick_alt(reqRate, channels, preferredSubslot);
     if (!a) {
         uint32_t nearest = uac_nearest_rate(gInfo, reqRate);
-        LOGW("设备不直接支持 %u Hz，回退到最近采样率 %u Hz", reqRate, nearest);
+        LOGW("设备不直接支持 %u Hz，回退到最近可用采样率 %u Hz（启用高精度重采样防变调）",
+             reqRate, nearest);
         reqRate = nearest;
         a = pick_alt(reqRate, channels, preferredSubslot);
         if (!a) {
-            LOGE("找不到可用的 alt setting");
+            LOGE("找不到可用的 PCM alt setting");
             return JNI_FALSE;
         }
     }
@@ -275,25 +330,33 @@ Java_com_sonify_player_usb_UsbAudioNative_nativeStartPcmStream(
         LOGW("SET_CUR 采样率 %u 失败，按自适应时钟继续", reqRate);
     }
 
+    // ★ 零窗口防爆音/防炸耳：在首个 URB 提交之前立刻重锁硬件音量与静音状态
+    relock_hardware_volume_if_needed();
+
     gAlt  = *a;
     gRate = reqRate;
 
-    auto pcm = std::make_shared<PcmRingBufferSource>(bufferMs, fadeEnabled == JNI_TRUE);
-    // 立即应用当前软件音量与底层护耳上限，防止起播第一帧满幅爆音
-    pcm->setVolumeDb(gSwVolDb, gSwVolMute, gSwMaxDb);
-    gPcmSrc = pcm;
+    const uint32_t srcRate = (inputSampleRate > 0) ? (uint32_t)inputSampleRate : (uint32_t)sampleRate;
+    auto pcm = std::make_shared<PcmRingBufferSource>(bufferMs, fadeEnabled == JNI_TRUE, srcRate);
+    {
+        std::lock_guard<std::mutex> slk(gPcmSrcLock);
+        pcm->setVolumeDb(gSwVolDb, gSwVolMute, gSwMaxDb);
+        gPcmSrc = pcm;
+    }
+
     gStream.setSource(pcm.get());
     gStream.setFeedbackControlEnabled(feedbackEnabled == JNI_TRUE);
 
-    if (!gStream.start(gCtx, gHandle, *a, reqRate, a->fmt.subslotSize)) {
+    const int desiredUrbs = urbs_for_buffer_ms(bufferMs);
+    if (!gStream.start(gCtx, gHandle, *a, reqRate, a->fmt.subslotSize, desiredUrbs)) {
         gStream.setSource(nullptr);
-        gPcmSrc.reset();
+        set_pcm_src(nullptr);
         return JNI_FALSE;
     }
     return JNI_TRUE;
 }
 
-// 零拷贝向环形缓冲写入 PCM 数据，返回实际消费的输入字节数
+// 高频零拷贝写入：仅持纳秒级 gPcmSrcLock，彻底不被慢速 USB 控制传输阻塞
 JNIEXPORT jint JNICALL
 Java_com_sonify_player_usb_UsbAudioNative_nativeWritePcm(
         JNIEnv *env, jclass,
@@ -304,11 +367,7 @@ Java_com_sonify_player_usb_UsbAudioNative_nativeWritePcm(
         jint srcChannels) {
     if (!directBuffer || length <= 0 || offset < 0) return 0;
 
-    std::shared_ptr<PcmRingBufferSource> src;
-    {
-        std::lock_guard<std::mutex> lk(gLock);
-        src = gPcmSrc;
-    }
+    auto src = get_pcm_src();
     if (!src) return 0;
 
     auto *base = static_cast<const uint8_t *>(env->GetDirectBufferAddress(directBuffer));
@@ -321,37 +380,25 @@ Java_com_sonify_player_usb_UsbAudioNative_nativeWritePcm(
 
 JNIEXPORT void JNICALL
 Java_com_sonify_player_usb_UsbAudioNative_nativeFlushPcm(JNIEnv *, jclass) {
-    std::shared_ptr<PcmRingBufferSource> src;
-    {
-        std::lock_guard<std::mutex> lk(gLock);
-        src = gPcmSrc;
-    }
+    auto src = get_pcm_src();
     if (src) src->flush();
 }
 
 JNIEXPORT void JNICALL
 Java_com_sonify_player_usb_UsbAudioNative_nativeSetPaused(JNIEnv *, jclass, jboolean paused) {
-    std::shared_ptr<PcmRingBufferSource> src;
-    {
-        std::lock_guard<std::mutex> lk(gLock);
-        src = gPcmSrc;
-    }
+    auto src = get_pcm_src();
     if (src) src->setPaused(paused == JNI_TRUE);
 }
 
 JNIEXPORT void JNICALL
 Java_com_sonify_player_usb_UsbAudioNative_nativeSetVolume(JNIEnv *, jclass, jfloat volume) {
-    std::shared_ptr<PcmRingBufferSource> src;
-    {
-        std::lock_guard<std::mutex> lk(gLock);
-        src = gPcmSrc;
-    }
+    auto src = get_pcm_src();
     if (src) src->setVolume(volume);
 }
 
 JNIEXPORT jboolean JNICALL
 Java_com_sonify_player_usb_UsbAudioNative_nativeHasHardwareVolume(JNIEnv *, jclass) {
-    std::lock_guard<std::mutex> lk(gLock);
+    std::lock_guard<std::mutex> lk(gDeviceLock);
     return (gHandle && gInfo.hwVol.supported) ? JNI_TRUE : JNI_FALSE;
 }
 
@@ -359,7 +406,7 @@ Java_com_sonify_player_usb_UsbAudioNative_nativeHasHardwareVolume(JNIEnv *, jcla
 JNIEXPORT jboolean JNICALL
 Java_com_sonify_player_usb_UsbAudioNative_nativeGetHardwareVolumeRange(JNIEnv *env, jclass,
                                                                      jfloatArray outArr) {
-    std::lock_guard<std::mutex> lk(gLock);
+    std::lock_guard<std::mutex> lk(gDeviceLock);
     if (!gHandle || !gInfo.hwVol.supported || !outArr || env->GetArrayLength(outArr) < 3) {
         return JNI_FALSE;
     }
@@ -375,7 +422,10 @@ Java_com_sonify_player_usb_UsbAudioNative_nativeGetHardwareVolumeRange(JNIEnv *e
 JNIEXPORT jboolean JNICALL
 Java_com_sonify_player_usb_UsbAudioNative_nativeSetHardwareVolumeDb(JNIEnv *, jclass,
                                                                   jfloat db, jboolean mute) {
-    std::lock_guard<std::mutex> lk(gLock);
+    std::lock_guard<std::mutex> lk(gDeviceLock);
+    gHwVolDb    = (double)db;
+    gHwVolMute  = (mute == JNI_TRUE);
+    gHwVolValid = true;
     if (!gHandle || !gInfo.hwVol.supported) return JNI_FALSE;
     return uac_set_hardware_volume_db(gHandle, &gInfo, (double)db, mute == JNI_TRUE)
            ? JNI_TRUE : JNI_FALSE;
@@ -387,7 +437,7 @@ Java_com_sonify_player_usb_UsbAudioNative_nativeSetSoftwareVolumeDb(JNIEnv *, jc
                                                                   jfloat maxDb) {
     std::shared_ptr<PcmRingBufferSource> src;
     {
-        std::lock_guard<std::mutex> lk(gLock);
+        std::lock_guard<std::mutex> lk(gPcmSrcLock);
         gSwVolDb   = (double)db;
         gSwVolMute = (mute == JNI_TRUE);
         gSwMaxDb   = (double)maxDb;
@@ -398,38 +448,26 @@ Java_com_sonify_player_usb_UsbAudioNative_nativeSetSoftwareVolumeDb(JNIEnv *, jc
 
 JNIEXPORT void JNICALL
 Java_com_sonify_player_usb_UsbAudioNative_nativeSetEos(JNIEnv *, jclass) {
-    std::shared_ptr<PcmRingBufferSource> src;
-    {
-        std::lock_guard<std::mutex> lk(gLock);
-        src = gPcmSrc;
-    }
+    auto src = get_pcm_src();
     if (src) src->setEos();
 }
 
-// 批量返回 6 个状态数值（零字符串 GC）：
+// 批量返回 6 个状态数值（零 gDeviceLock、零字符串 GC）：
 //   [0] consumedFrames  [1] bufferedFrames  [2] ringUnderruns
 //   [3] inFlightFrames  [4] isRunning(0/1)  [5] isDrained(0/1)
 JNIEXPORT jboolean JNICALL
 Java_com_sonify_player_usb_UsbAudioNative_nativeGetPcmState(JNIEnv *env, jclass, jlongArray outArr) {
     if (!outArr || env->GetArrayLength(outArr) < 6) return JNI_FALSE;
 
-    std::shared_ptr<PcmRingBufferSource> src;
-    uint64_t inFlight = 0;
-    bool running = false;
-    {
-        std::lock_guard<std::mutex> lk(gLock);
-        src      = gPcmSrc;
-        running  = gStream.running();
-        inFlight = gStream.inFlightFrames();
-    }
+    auto src = get_pcm_src();
     if (!src) return JNI_FALSE;
 
     jlong vals[6];
     vals[0] = (jlong)src->consumedFrames();
     vals[1] = (jlong)src->bufferedFrames();
     vals[2] = (jlong)src->ringUnderruns();
-    vals[3] = (jlong)inFlight;
-    vals[4] = running ? 1L : 0L;
+    vals[3] = (jlong)gStream.inFlightFrames();
+    vals[4] = gStream.running() ? 1L : 0L;
     vals[5] = src->isDrained() ? 1L : 0L;
     env->SetLongArrayRegion(outArr, 0, 6, vals);
     return JNI_TRUE;
@@ -437,13 +475,13 @@ Java_com_sonify_player_usb_UsbAudioNative_nativeGetPcmState(JNIEnv *env, jclass,
 
 JNIEXPORT void JNICALL
 Java_com_sonify_player_usb_UsbAudioNative_nativeStop(JNIEnv *, jclass) {
-    std::lock_guard<std::mutex> lk(gLock);
+    std::lock_guard<std::mutex> lk(gDeviceLock);
     stop_and_release();
 }
 
 JNIEXPORT void JNICALL
 Java_com_sonify_player_usb_UsbAudioNative_nativeClose(JNIEnv *, jclass) {
-    std::lock_guard<std::mutex> lk(gLock);
+    std::lock_guard<std::mutex> lk(gDeviceLock);
     stop_and_release();
     if (gHandle) {
         uac_release_interfaces(gHandle, gInfo);
@@ -456,39 +494,55 @@ Java_com_sonify_player_usb_UsbAudioNative_nativeClose(JNIEnv *, jclass) {
     }
     gAlt = StreamAlt{};
     gRate = 0;
+    gHwVolValid = false;
     LOGI("设备已关闭");
 }
 
-// 运行统计，给播放页输出徽章与工程诊断用
 JNIEXPORT jstring JNICALL
 Java_com_sonify_player_usb_UsbAudioNative_nativeStats(JNIEnv *env, jclass) {
-    std::lock_guard<std::mutex> lk(gLock);
+    std::lock_guard<std::mutex> lk(gDeviceLock);
+    auto pcm = get_pcm_src();
+
     const char *mode = "idle";
     uint64_t ringUnderruns = 0;
     double bufferFillMs = 0.0;
-    if (gPcmSrc) {
+    bool resampled = false;
+    uint32_t inputRate = gRate;
+    if (pcm) {
         mode = "pcm";
-        ringUnderruns = gPcmSrc->ringUnderruns();
-        bufferFillMs = gPcmSrc->bufferedMs();
+        ringUnderruns = pcm->ringUnderruns();
+        bufferFillMs  = pcm->bufferedMs();
+        resampled     = pcm->isResampling();
+        if (pcm->inputSampleRate() > 0) inputRate = pcm->inputSampleRate();
     } else if (gToneSrc) {
         mode = "tone";
     }
 
-    char buf[640];
+    double swVolDb = 0.0;
+    {
+        std::lock_guard<std::mutex> slk(gPcmSrcLock);
+        swVolDb = gSwVolDb;
+    }
+
+    char buf[896];
     snprintf(buf, sizeof(buf),
              "{\"running\":%s,\"mode\":\"%s\",\"underruns\":%llu,\"ringUnderruns\":%llu,"
-             "\"bufferFillMs\":%.1f,\"rate\":%u,\"effectiveRate\":%.1f,"
+             "\"isoPacketErrors\":%llu,\"bufferFillMs\":%.1f,\"rate\":%u,\"inputRate\":%u,"
+             "\"resampled\":%s,\"effectiveRate\":%.1f,"
              "\"bits\":%u,\"subslot\":%u,\"channels\":%u,"
-             "\"ep\":%d,\"feedbackEp\":%d,\"syncType\":%d,"
-             "\"fbRaw\":%u,\"fbRate\":%.1f,"
-             "\"hasHwVol\":%s,\"hwVolDb\":%.2f,\"swVolDb\":%.2f,"
-             "\"buildTime\":\"%s %s\"}",
+             "\"ep\":%d,\"feedbackEp\":%d,\"syncType\":%d,\"fbMode\":\"%s\","
+             "\"fbRaw\":%u,\"fbRate\":%.1f,\"numUrbs\":%d,\"usbSpeed\":\"%s\","
+             "\"clockSourceId\":%d,\"hasHwVol\":%s,\"hasHwMute\":%s,"
+             "\"hwVolDb\":%.2f,\"swVolDb\":%.2f,\"buildTime\":\"%s %s\"}",
              gStream.running() ? "true" : "false",
              mode,
              (unsigned long long)gStream.underruns(),
              (unsigned long long)ringUnderruns,
+             (unsigned long long)gStream.isoPacketErrors(),
              bufferFillMs,
              gRate,
+             inputRate,
+             resampled ? "true" : "false",
              gStream.effectiveRate(),
              gAlt.fmt.bitResolution,
              gAlt.fmt.subslotSize,
@@ -496,11 +550,16 @@ Java_com_sonify_player_usb_UsbAudioNative_nativeStats(JNIEnv *env, jclass) {
              gAlt.dataEpAddr,
              gAlt.feedbackEpAddr,
              gAlt.syncType,
+             gStream.feedbackModeTag(),
              gStream.feedbackRaw(),
              gStream.feedbackRate(),
+             gStream.numUrbs(),
+             speed_label(gInfo.speed),
+             gAlt.clockSourceId >= 0 ? gAlt.clockSourceId : gInfo.clockSourceId,
              (gHandle && gInfo.hwVol.supported) ? "true" : "false",
+             (gHandle && gInfo.hwVol.hasMute) ? "true" : "false",
              gInfo.hwVol.curDb(),
-             gSwVolDb,
+             swVolDb,
              __DATE__, __TIME__);
     return to_jstring(env, buf);
 }

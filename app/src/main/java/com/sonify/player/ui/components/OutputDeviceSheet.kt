@@ -132,7 +132,10 @@ fun OutputDeviceSheet(
                 SignalRow(
                     label = stringResource(R.string.player_output_negotiated),
                     value = if (isUsbActive && stats.rate > 0) {
-                        "UAC${usbState.uacInfo?.uacVersion ?: 2} · ${stats.rate}Hz / ${stats.bits}bit (${stats.subslot}B)"
+                        val rsTag = if (stats.resampled && stats.inputRate > 0) {
+                            " · Sinc ${stats.inputRate}→${stats.rate}"
+                        } else ""
+                        "UAC${usbState.uacInfo?.uacVersion ?: 2} · ${stats.rate}Hz / ${stats.bits}bit (${stats.subslot}B)$rsTag"
                     } else if (usbState.isConnected && settings.usbExclusiveEnabled) {
                         stringResource(R.string.player_output_usb_ready, usbState.deviceDisplayName)
                     } else {
@@ -141,14 +144,20 @@ fun OutputDeviceSheet(
                     valueColor = if (isUsbActive) colors.exclusiveGreen else colors.textSecondary,
                 )
                 if (isUsbActive) {
-                    val fbStr = if (stats.fbRate > 0) "%.1f Hz".format(stats.fbRate) else stringResource(R.string.player_output_no_feedback)
+                    val fbStr = if (stats.fbRate > 0) {
+                        val modeTag = stats.fbMode.takeIf { it.isNotBlank() && it != "none" && it != "wait" }
+                        if (modeTag != null) "%.1f Hz (%s)".format(stats.fbRate, modeTag)
+                        else "%.1f Hz".format(stats.fbRate)
+                    } else {
+                        stringResource(R.string.player_output_no_feedback)
+                    }
                     SignalRow(
                         label = stringResource(R.string.player_output_clock_feedback),
                         value = stringResource(
                             R.string.player_output_clock_detail,
                             fbStr,
                             stats.bufferFillMs,
-                            stats.underruns,
+                            stats.underruns + stats.isoPacketErrors,
                             stats.ringUnderruns,
                         ),
                         valueColor = colors.textSecondary,

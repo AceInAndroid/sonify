@@ -4,13 +4,13 @@
 
 **Bit-Perfect USB Audio Class (UAC1/UAC2) Exclusive HiFi Player for Android**
 
-[![Release](https://img.shields.io/badge/Release-v1.1.0-E5A93C)](https://github.com/AceInAndroid/sonify/releases/tag/v1.1.0)
+[![Release](https://img.shields.io/badge/Release-v1.2.0-E5A93C)](https://github.com/AceInAndroid/sonify/releases/tag/v1.2.0)
 [![Platform](https://img.shields.io/badge/Android-7.0%2B%20(API%2024%2B)-3DDC84?logo=android&logoColor=white)](https://developer.android.com)
-[![ABI](https://img.shields.io/badge/ABI-arm64--v8a%20%7C%20armeabi--v7a-blue)](https://github.com/AceInAndroid/sonify/releases/tag/v1.1.0)
+[![ABI](https://img.shields.io/badge/ABI-arm64--v8a%20%7C%20armeabi--v7a-blue)](https://github.com/AceInAndroid/sonify/releases/tag/v1.2.0)
 [![USB Audio](https://img.shields.io/badge/USB%20Audio-UAC1%20%2F%20UAC2%20Exclusive-1ED760)]()
 [![License](https://img.shields.io/badge/License-Non--Commercial%20Only-EF5350)](LICENSE)
 
-**English** | [简体中文](README_ZH.md) | [Official Website](https://sonify.zhangbing.tech) | [Download v1.1.0 APK](https://github.com/AceInAndroid/sonify/releases/tag/v1.1.0)
+**English** | [简体中文](README_ZH.md) | [Official Website](https://sonify.zhangbing.tech) | [Download v1.2.0 APK](https://github.com/AceInAndroid/sonify/releases/tag/v1.2.0)
 
 </div>
 

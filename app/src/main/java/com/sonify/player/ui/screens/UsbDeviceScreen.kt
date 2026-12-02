@@ -227,15 +227,29 @@ fun UsbDeviceScreen(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
+                    val fbTag = stats.fbMode.takeIf { it.isNotBlank() && it != "none" && it != "wait" }
                     MetricTile(
-                        label = stringResource(R.string.usb_metric_feedback),
+                        label = if (fbTag != null) {
+                            "${stringResource(R.string.usb_metric_feedback)} ($fbTag)"
+                        } else {
+                            stringResource(R.string.usb_metric_feedback)
+                        },
                         value = if (stats.fbRate > 0) "%.1f Hz".format(stats.fbRate) else "—",
                         highlight = false,
                         modifier = Modifier.weight(1f),
                     )
                     MetricTile(
-                        label = stringResource(R.string.usb_metric_buffer),
-                        value = "%.0fms · %d/%d".format(stats.bufferFillMs, stats.underruns, stats.ringUnderruns),
+                        label = if (stats.numUrbs > 0) {
+                            "${stringResource(R.string.usb_metric_buffer)} (${stats.numUrbs}U)"
+                        } else {
+                            stringResource(R.string.usb_metric_buffer)
+                        },
+                        value = "%.0fms · %d/%d/%d".format(
+                            stats.bufferFillMs,
+                            stats.underruns,
+                            stats.ringUnderruns,
+                            stats.isoPacketErrors,
+                        ),
                         highlight = false,
                         modifier = Modifier.weight(1f),
                     )

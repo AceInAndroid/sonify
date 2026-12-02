@@ -41,6 +41,18 @@ data class ChangelogEntry(
 object ReleaseNotesCatalog {
     val entriesZh: List<ChangelogEntry> = listOf(
         ChangelogEntry(
+            versionName = "1.2.0",
+            versionCode = 120,
+            releaseDate = "2026-12-02",
+            summary = "底层 Bit-Perfect USB Audio (UAC1/UAC2) 原生 .so 引擎全面升级",
+            highlights = listOf(
+                "完整解析 UAC2 AC 拓扑、双晶振 Clock Selector 与严格 PCM Alt 过滤，自动拦截 Native DSD RAW_DATA 通道防白噪，接入首包标准 wIndex 零 STALL",
+                "重构异步 Feedback 引擎（双 URB、16.16/10.14 与 2x/8x 移位自校准）、动态 6-URB (24ms) 抗息屏管线、nice=-19 实时线程与单事件线程零 UAF 安全停流",
+                "JNI 锁分层解耦 + 硬件音量 CONFLATED 合并去抖与真实硬件静音 + 切采样率零窗口重锁硬件音量，快速拖动音量零卡顿零欠载",
+                "新增消费者侧 8ms 平滑音量、半余弦防爆音淡变、TPDF 抖动及 48k-Only 转接线按需 Kaiser-Sinc 重采样兜底（同采样率 100% 旁路保持 Bit-Perfect）",
+            ),
+        ),
+        ChangelogEntry(
             versionName = "1.1.0",
             versionCode = 110,
             releaseDate = "2026-12-01",
@@ -92,6 +104,18 @@ object ReleaseNotesCatalog {
     )
 
     val entriesEn: List<ChangelogEntry> = listOf(
+        ChangelogEntry(
+            versionName = "1.2.0",
+            versionCode = 120,
+            releaseDate = "2026-12-02",
+            summary = "Major Bit-Perfect USB Audio (UAC1/UAC2) Native .so Engine Upgrade",
+            highlights = listOf(
+                "Full UAC2 AC topology & Clock Selector support with strict PCM Alt filtering (blocks Native DSD RAW_DATA blasts) and standard wIndex probing with zero initial STALL",
+                "Rebuilt async feedback engine (dual URB, 16.16/10.14 & 2x/8x shift auto-calibration), adaptive 6-URB (24ms) screen-off resilient pipeline, nice=-19 audio thread & UAF-free teardown",
+                "Split JNI locks, CONFLATED hardware volume coalescing, real UAC hardware mute, and zero-window hardware volume re-lock on sample-rate switches",
+                "Added consumer-side 8ms smooth volume ramp, raised-cosine fade, TPDF dither, and on-demand Kaiser-Sinc fallback for 48k-only dongles (100% bypassed for native rates)",
+            ),
+        ),
         ChangelogEntry(
             versionName = "1.1.0",
             versionCode = 110,

@@ -42,6 +42,7 @@ class UacAudioSink(
 
     // 当前正在 USB 侧运行的协商参数（用于判定 Gapless 快速路径）
     private var activeRate = 0
+    private var activeInputRate = 0
     private var activeChannels = 0
     private var activeSubslotPref = -1
     private var streamStarted = false
@@ -106,9 +107,10 @@ class UacAudioSink(
                 "enc=${encodingName(inputFormat.pcmEncoding)} → 目标=${targetRate}Hz, subslotPref=$subslotPref"
         )
 
-        // ★ Gapless 快速路径：同采样率、同声道数、同位深偏好，且流正在跑 → 直接续流，不重切时钟！
+        // ★ Gapless 快速路径：同源采样率、同协商采样率、同声道数、同位深偏好，且流正在跑 → 直接续流，不重切时钟！
         val canGaplessReuse = settings.gaplessEnabled &&
             streamStarted &&
+            activeInputRate == inputFormat.sampleRate &&
             activeRate == targetRate &&
             activeChannels == targetChannels &&
             activeSubslotPref == subslotPref &&
@@ -127,6 +129,7 @@ class UacAudioSink(
 
         val ok = UsbAudioNative.nativeStartPcmStream(
             sampleRate = targetRate,
+            inputSampleRate = inputFormat.sampleRate,
             channels = targetChannels,
             preferredSubslot = subslotPref,
             bufferMs = settings.bufferSizePref.ms,
@@ -144,6 +147,7 @@ class UacAudioSink(
 
         val stats = usbManager.refreshStats()
         activeRate = if (stats.rate > 0) stats.rate else targetRate
+        activeInputRate = inputFormat.sampleRate
         activeChannels = targetChannels
         activeSubslotPref = subslotPref
         streamStarted = true
@@ -156,7 +160,8 @@ class UacAudioSink(
 
         Log.i(
             TAG,
-            "UAC 流已就绪: 实际协商=${stats.rate}Hz/${stats.bits}bit(subslot=${stats.subslot}B)/${stats.channels}ch"
+            "UAC 流已就绪: 实际协商=${stats.rate}Hz/${stats.bits}bit(subslot=${stats.subslot}B)/${stats.channels}ch" +
+                if (stats.resampled) " [Sinc 兜底重采样 ${stats.inputRate}→${stats.rate}Hz]" else " [Bit-Perfect]"
         )
     }
 
@@ -307,6 +312,7 @@ class UacAudioSink(
         playing = false
         streamStarted = false
         activeRate = 0
+        activeInputRate = 0
         activeChannels = 0
         activeSubslotPref = -1
         startMediaTimeUs = C.TIME_UNSET

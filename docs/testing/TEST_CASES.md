@@ -189,3 +189,14 @@
 | `TC-DAV-02` | P0 | 修改本地配置后从云端快照完整恢复 | 已存在至少一份云端快照 | 1. 修改本地主题/语言/歌词等配置<br>2. 打开「WebDAV 云备份」，点击快照右侧恢复按钮并确认 | 所有可迁移配置（含语言热切换）即时还原，护耳上限与安全起步音量处于合法区间，本地歌单/收藏/Subsonic 配置正确合并 | 真机端到端 + UI 检查 |
 | `TC-DAV-03` | P0 | PBKDF2 + AES-256-GCM 口令加密备份与解密恢复 | 填写「备份加密口令」 | 1. 填写口令后点击「立即备份」生成 `.sonify.enc` 快照<br>2. 尝试用错误口令恢复<br>3. 用正确口令恢复 | 远端文件为加密信封（无明文配置）；错误口令提示「解密口令错误」；正确口令成功解密并完整还原配置与 Subsonic 凭据 | 单元测试 + 真机实测 |
 | `TC-DAV-04` | P1 | 云端快照删除、Wi-Fi 自动备份开关与双语界面 | 已打开「WebDAV 云备份」 | 1. 切换「Wi-Fi 下每日自动备份」开关并保存<br>2. 删除测试快照<br>3. 切换中英双语检查弹窗排版 | 快照从远端 `DELETE` 移除且列表刷新；中英文均无硬编码、无截断、无崩溃/ANR | 真机双语截图 + 服务端校验 |
+
+---
+
+## 18. 底层 UAC1/UAC2 原生 `.so` 引擎优化（Native USB Audio Engine）
+
+| 用例 ID | 优先级 | 场景 | 前置条件 | 操作步骤 | 预期结果 | 验收方式 |
+|---|---|---|---|---|---|---|
+| `TC-UAC-OPT-01` | P0 | UAC2 AC 拓扑回溯、Clock Selector 选频、DSD 非 PCM Alt 过滤与 Feedback 解码单测 | macOS/Linux 已安装 `clang++` | 编译并运行 `app/src/test/cpp/uac_native_test.cpp` | 穿透 Mixer 精准命中播放 Feature Unit（不误选麦 FU）；Clock Selector 自动按 44.1k/48k 切 pin；DSD `RAW_DATA` Alt 100% 过滤；Feedback 16.16/10.14/8x 移位自校准全部通过 | C++ 宿主单测 |
+| `TC-UAC-OPT-02` | P0 | Bit-Perfect 同格式零拷贝、消费者侧 8ms 平滑音量护耳钳位与 44.1k→48k Kaiser-Sinc 重采样单测 | macOS/Linux 已安装 `clang++` | 运行 `uac_native_test` 中的 RingBuffer & Resampler 用例 | 24-bit→3B 同格式输出与输入 100% 逐字节相等；护耳 `-24dB` 硬钳位准确；44.1kHz 1kHz 正弦波重采样至 48kHz 后频偏 `< 15Hz` 且帧比精确 | C++ 宿主单测 |
+| `TC-UAC-OPT-03` | P0 | 真机 + 外置 USB DAC 实机接入、锁分层音量连拖零欠载与子包丢包统计 | `3917JR` 已连接 TANCHJIM-SPACE II 或 MOONRIVER 3 | 1. 接入 DAC 检查 `logcat -s HiFiAudio` 首次即命中标准 UAC2 `wIndex` 无 STALL<br>2. 播放无损音乐并快速反复拖动硬件音量条<br>3. 查看 USB DAC 仪表页与信号链路抽屉 | 首次探测无无谓 STALL；默认 `6U` (24ms) 在飞管线运行稳定；快速拖动音量条期间 `underruns=0`、`ringUnderruns=0`、`isoPacketErrors=0`、`fbMode=16.16` 精确锁频 | 真机 + USB DAC 实测 + 截图 |
+| `TC-UAC-OPT-04` | P0 | 切采样率/停流重启与热拔出零阻塞、零崩溃 | `3917JR` 正在 USB 独占播放 | 1. 切换不同采样率曲目或测试音（如 44.1k ↔ 48k ↔ 96k）并观察硬件音量重锁日志<br>2. 断开/重连 USB 独占与热拔出测试<br>3. 检查 `AndroidRuntime:E` / `FATAL:E` / `libc` 崩溃日志 | 切采样率后首个 URB 提交前立即重锁硬件音量无爆音；`UacStream::stop()` 单事件线程收割全部 URB 零 UAF 崩溃；热拔出自动暂停无 ANR | 真机 + USB DAC + logcat |

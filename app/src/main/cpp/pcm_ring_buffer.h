@@ -1,12 +1,15 @@
 // 无锁 SPSC PCM 环形缓冲音源：连接 Media3 ExoPlayer AudioSink 与 UacStream
 //
-// 设计原则：
-//   - 音频回调线程（UacStream::fillTransfer → read）完全无锁、无动态分配
-//   - volume == 1.0 且淡入完成时走纯整数移位路径，保证 100% bit-perfect
-//   - 预留 M3 PEQ（float32 biquad）插入点
+// 工程特性：
+//   - alignas(64) 隔离读写原子游标，彻底消除多核 L1 Cache 伪共享
+//   - 同格式直通零中转 memcpy 快路径（100% Bit-Perfect）
+//   - 软件音量与护耳硬钳位在消费者 read() 侧做 8ms 逐帧平滑斜坡，延迟从 ~180ms 降至 ~24ms 且零拉链声
+//   - 半余弦 S-Curve 淡入淡出 + 软件衰减时可选 TPDF 抖动（直通 1.0x 时绝对旁路，零比特改动）
+//   - 当 DAC 硬件不支持源采样率时按需激活高精度 Kaiser-Sinc 重采样兜底（同采样率 100% 旁路）
 #pragma once
 
-#include "uac_stream.h"
+#include "audio_source.h"
+#include "pcm_resampler.h"
 
 #include <atomic>
 #include <cstddef>
@@ -25,14 +28,14 @@ enum PcmEncoding : int {
 
 class PcmRingBufferSource : public AudioSource {
 public:
-    // bufferMs: 软水位上限（毫秒），用于控制背压与 seek/pause 响应延迟
-    explicit PcmRingBufferSource(int bufferMs = 180, bool fadeEnabled = true);
+    explicit PcmRingBufferSource(int bufferMs = 180, bool fadeEnabled = true,
+                                 uint32_t inputSampleRate = 0);
     ~PcmRingBufferSource() override = default;
 
-    // UacStream 启动时通知目标 DAC 格式
+    // UacStream 启动时通知目标 DAC 协商格式
     void onFormat(uint32_t sampleRate, int channels, int subslotBytes) override;
 
-    // USB iso 回调线程（唯一消费者）调用
+    // USB iso 回调线程（唯一消费者）调用：无锁、无堆分配
     size_t read(uint8_t *dst, size_t bytes) override;
 
     // ExoPlayer 渲染线程（唯一生产者）调用：返回实际消费的输入字节数（按整帧对齐）
@@ -41,10 +44,10 @@ public:
     // 清空缓冲（seek / 切歌），无锁通知消费者推进读指针
     void flush();
 
-    // 暂停 / 恢复（带平滑淡出 / 淡入防爆音）
+    // 暂停 / 恢复（半余弦 S-Curve 淡出 / 淡入防爆音）
     void setPaused(bool paused);
 
-    // 软件音量（1.0f = bit-perfect 直通，不做浮点缩放；始终受 maxGain_ 硬钳位）
+    // 软件音量（1.0f = bit-perfect 直通；始终受 maxGain_ 底层护耳硬钳位）
     void setVolume(float volume);
 
     // 对数 dB 软件音量 + 底层护耳硬上限钳位
@@ -60,41 +63,61 @@ public:
     double   bufferedMs() const;
     bool     isDrained() const;
     bool     isPaused() const { return paused_.load(std::memory_order_acquire); }
+    bool     isResampling() const { return resampler_.active(); }
+    uint32_t inputSampleRate() const { return inputRate_; }
+    uint32_t outputSampleRate() const { return rate_; }
 
 private:
     static constexpr size_t kCapBytes = 2u * 1024u * 1024u;  // 2MB (2 的幂)
     static constexpr size_t kCapMask  = kCapBytes - 1;
 
-    static int inputSampleBytes(int pcmEncoding);
+    static int     inputSampleBytes(int pcmEncoding);
     static int32_t readSampleAsInt32(const uint8_t *p, int pcmEncoding);
-    static void writeInt32ToSubslot(uint8_t *dst, int32_t s, int subslotBytes);
-    static void scaleSampleInPlace(uint8_t *p, int subslotBytes, double gain);
+    static void    writeInt32ToSubslot(uint8_t *dst, int32_t s, int subslotBytes);
+    static void    scaleSampleInPlace(uint8_t *p, int subslotBytes, double gain,
+                                      uint32_t *ditherState);
+
+    bool isDirectCopyEncoding(int pcmEncoding, int srcChannels) const;
+    size_t writeResampled(const uint8_t *src, size_t inFrames, int pcmEncoding,
+                          int srcChannels, size_t maxOutFrames, uint64_t curW);
 
     std::vector<uint8_t> ring_;
 
-    uint32_t rate_        = 44100;
-    int      channels_    = 2;
-    int      subslot_     = 4;
-    int      frameBytes_  = 8;
-    int      bufferMs_    = 180;
+    uint32_t inputRate_     = 0;
+    uint32_t rate_          = 44100;
+    int      channels_      = 2;
+    int      subslot_       = 4;
+    int      frameBytes_    = 8;
+    int      bufferMs_      = 180;
     size_t   maxWaterBytes_ = 65536;
-    bool     fadeEnabled_ = true;
-    int      fadeFrames_  = 220;   // ~5ms
+    bool     fadeEnabled_   = true;
+    int      fadeFrames_    = 220;   // ~5ms 半余弦 S-Curve
+    double   volRampStep_   = 0.003; // ~8ms 逐帧平滑斜坡
 
-    // 单调递增的 64 位字节游标，取索引时用 & kCapMask
-    // writePos_ 只由生产者写；readPos_ 只由消费者写；flushTarget_ 由生产者写、消费者消费
-    std::atomic<uint64_t> writePos_{0};
-    std::atomic<uint64_t> readPos_{0};
-    std::atomic<uint64_t> flushTarget_{0};
+    // 可选兜底重采样器（仅生产者线程访问；同采样率时 active()==false 零介入）
+    WindowedSincResampler resampler_;
+    std::vector<float>    rsInBuf_;
+    std::vector<float>    rsOutBuf_;
 
-    std::atomic<bool>     paused_{false};
-    std::atomic<bool>     eos_{false};
-    std::atomic<float>    volume_{1.0f};
-    std::atomic<float>    maxGain_{1.0f};
+    // 生产者热点缓存行（64B 对齐防伪共享）
+    alignas(64) std::atomic<uint64_t> writePos_{0};
+    std::atomic<uint64_t>             flushTarget_{0};
+    std::atomic<bool>                 eos_{false};
+    std::atomic<bool>                 hasReceivedData_{false};
 
-    std::atomic<uint64_t> consumedFrames_{0};
-    std::atomic<uint64_t> ringUnderruns_{0};
+    // 消费者热点缓存行（64B 对齐防伪共享）
+    alignas(64) std::atomic<uint64_t> readPos_{0};
+    std::atomic<uint64_t>             consumedFrames_{0};
+    std::atomic<uint64_t>             ringUnderruns_{0};
 
-    // 仅由消费者线程访问的包络状态（0.0 = 静音, 1.0 = 全幅直通）
-    double env_ = 0.0;
+    // 控制面原子状态（独立缓存行）
+    alignas(64) std::atomic<bool>     paused_{false};
+    std::atomic<float>                volume_{1.0f};
+    std::atomic<float>                maxGain_{1.0f};
+
+    // 仅由消费者线程访问的包络、平滑增益与 TPDF 抖动状态
+    int      fadePos_      = 0;        // [0..fadeFrames_]
+    double   curVolGain_   = 1.0;      // 实时平滑追踪的软件增益
+    bool     volInited_    = false;
+    uint32_t ditherState_  = 0x9E3779B9u;
 };

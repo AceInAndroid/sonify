@@ -4,13 +4,13 @@
 
 **开源 Android Bit-Perfect USB 独占（UAC1/UAC2）HiFi 音乐播放器**
 
-[![Release](https://img.shields.io/badge/Release-v1.1.0-E5A93C)](https://github.com/AceInAndroid/sonify/releases/tag/v1.1.0)
+[![Release](https://img.shields.io/badge/Release-v1.2.0-E5A93C)](https://github.com/AceInAndroid/sonify/releases/tag/v1.2.0)
 [![Platform](https://img.shields.io/badge/Android-7.0%2B%20(API%2024%2B)-3DDC84?logo=android&logoColor=white)](https://developer.android.com)
-[![ABI](https://img.shields.io/badge/ABI-arm64--v8a%20%7C%20armeabi--v7a-blue)](https://github.com/AceInAndroid/sonify/releases/tag/v1.1.0)
+[![ABI](https://img.shields.io/badge/ABI-arm64--v8a%20%7C%20armeabi--v7a-blue)](https://github.com/AceInAndroid/sonify/releases/tag/v1.2.0)
 [![USB Audio](https://img.shields.io/badge/USB%20Audio-UAC1%20%2F%20UAC2%20Exclusive-1ED760)]()
 [![License](https://img.shields.io/badge/License-仅限非商用-EF5350)](LICENSE)
 
-[English](README.md) | **简体中文** | [官方网站](https://sonify.zhangbing.tech) | [下载 v1.1.0 正式版 APK](https://github.com/AceInAndroid/sonify/releases/tag/v1.1.0)
+[English](README.md) | **简体中文** | [官方网站](https://sonify.zhangbing.tech) | [下载 v1.2.0 正式版 APK](https://github.com/AceInAndroid/sonify/releases/tag/v1.2.0)
 
 </div>
 

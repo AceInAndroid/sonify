@@ -8,12 +8,15 @@ import com.sonify.player.data.VolumeMode
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import java.util.concurrent.Executors
 import kotlin.math.max
 import kotlin.math.min
 
@@ -99,7 +102,52 @@ object VolumeMath {
 class UsbVolumeController(
     private val prefs: UserPreferences,
 ) {
+    private data class HwVolCommand(
+        val hwDb: Double,
+        val isMute: Boolean,
+        val fallbackSwDb: Double,
+        val fallbackMaxDb: Double,
+        val expectSoftwareUnity: Boolean,
+    )
+
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    /** 专用单线程硬件音量合并派发器：快速滑动音量条只向 DAC 控制端点发送最新值，避免控制管道拥堵 */
+    private val hwVolDispatcher = Executors.newSingleThreadExecutor { r ->
+        Thread(r, "SonifyHwVol").apply { isDaemon = true }
+    }.asCoroutineDispatcher()
+    private val hwVolChannel = Channel<HwVolCommand>(Channel.CONFLATED)
+
+    @Volatile
+    private var lastSentHwDb = Double.NaN
+
+    @Volatile
+    private var lastSentHwMute = false
+
+    init {
+        scope.launch(hwVolDispatcher) {
+            for (cmd in hwVolChannel) {
+                if (!connected || !hasHwVol) continue
+                if (!cmd.hwDb.isNaN() && cmd.hwDb == lastSentHwDb && cmd.isMute == lastSentHwMute) {
+                    continue
+                }
+                val ok = UsbAudioNative.nativeSetHardwareVolumeDb(cmd.hwDb.toFloat(), cmd.isMute)
+                if (ok) {
+                    lastSentHwDb = cmd.hwDb
+                    lastSentHwMute = cmd.isMute
+                } else if (connected && cmd.expectSoftwareUnity) {
+                    // 异步硬件 SET_CUR 失败时立即自动回退软件对数音量，确保护耳永不失效
+                    Log.w(TAG, "异步硬件 SET_CUR 失败，自动回退软件护耳音量 (${"%.1f".format(cmd.fallbackSwDb)} dB)")
+                    UsbAudioNative.nativeSetSoftwareVolumeDb(
+                        cmd.fallbackSwDb.toFloat(),
+                        cmd.isMute,
+                        cmd.fallbackMaxDb.toFloat(),
+                    )
+                    _state.update { it.copy(engine = EffectiveVolumeEngine.SOFTWARE_LOG) }
+                }
+            }
+        }
+    }
 
     @Volatile
     private var connected = false
@@ -147,6 +195,8 @@ class UsbVolumeController(
         currentDeviceKey = deviceKey
         currentDeviceName = deviceName
         hasHwVol = hwVolSupported
+        lastSentHwDb = Double.NaN
+        lastSentHwMute = false
         // 安全收窄硬件区间：下限至少到 -60dB，上限严禁超过 0dB（防止正增益爆音）
         hwMinDb = if (hwVolSupported) max(hwMin, -80.0).coerceAtMost(-24.0) else VolumeMath.DEFAULT_MIN_DB
         hwMaxDb = if (hwVolSupported) min(hwMax, 0.0) else VolumeMath.DEFAULT_MAX_DB
@@ -171,7 +221,8 @@ class UsbVolumeController(
                 "[${"%.1f".format(hwMinDb)}..${"%.1f".format(hwMaxDb)} dB], " +
                 "saved=$saved → init=$initial% (limit=${s.maxVolumeLimitPercent}%)"
         )
-        applyPercentInternal(initial, showHud = false, persist = true)
+        // 首次接入必须同步压低 DAC 硬件音量，确保首帧起播绝对零爆音
+        applyPercentInternal(initial, showHud = false, persist = true, syncHw = true)
     }
 
     fun onUsbDeviceClosed() {
@@ -220,7 +271,12 @@ class UsbVolumeController(
     }
 
     @Synchronized
-    private fun applyPercentInternal(requested: Int, showHud: Boolean, persist: Boolean) {
+    private fun applyPercentInternal(
+        requested: Int,
+        showHud: Boolean,
+        persist: Boolean,
+        syncHw: Boolean = false,
+    ) {
         val s = prefs.current
         val (clamped, hitLimit) = VolumeMath.clampToProtection(
             requestedPercent = requested,
@@ -236,36 +292,62 @@ class UsbVolumeController(
         val engine: EffectiveVolumeEngine
         val baseSwDb = VolumeMath.percentToDb(clamped, VolumeMath.DEFAULT_MIN_DB, VolumeMath.DEFAULT_MAX_DB)
         var appliedDb = (baseSwDb + duckDb).coerceAtLeast(-96.0)
+        val maxSwDb = VolumeMath.percentToDb(effectiveLimit, VolumeMath.DEFAULT_MIN_DB, VolumeMath.DEFAULT_MAX_DB)
 
         if (s.volumeMode == VolumeMode.FIXED_DIRECT) {
             engine = EffectiveVolumeEngine.FIXED_DIRECT
             appliedDb = duckDb
             if (connected) {
-                if (hasHwVol) UsbAudioNative.nativeSetHardwareVolumeDb(0.0f, false)
+                if (hasHwVol) {
+                    if (syncHw) {
+                        UsbAudioNative.nativeSetHardwareVolumeDb(0.0f, false)
+                    } else {
+                        hwVolChannel.trySend(HwVolCommand(0.0, false, duckDb, 0.0, expectSoftwareUnity = false))
+                    }
+                }
                 // 固定直通模式下，正常态 0dB 直通；Duck 态临时温和衰减，结束立刻还原 0dB Bit-Perfect
                 UsbAudioNative.nativeSetSoftwareVolumeDb(duckDb.toFloat(), false, 0.0f)
             }
         } else if (s.volumeMode == VolumeMode.AUTO_HARDWARE && hasHwVol && connected) {
             val hwDb = (VolumeMath.percentToDb(clamped, hwMinDb, hwMaxDb) + duckDb).coerceAtLeast(hwMinDb)
-            val hwOk = UsbAudioNative.nativeSetHardwareVolumeDb(hwDb.toFloat(), isMute)
-            if (hwOk) {
+            if (syncHw) {
+                val hwOk = UsbAudioNative.nativeSetHardwareVolumeDb(hwDb.toFloat(), isMute)
+                if (hwOk) {
+                    engine = EffectiveVolumeEngine.HARDWARE_UAC
+                    appliedDb = hwDb
+                    UsbAudioNative.nativeSetSoftwareVolumeDb(0.0f, isMute, 0.0f)
+                } else {
+                    engine = EffectiveVolumeEngine.SOFTWARE_LOG
+                    UsbAudioNative.nativeSetSoftwareVolumeDb(appliedDb.toFloat(), isMute, maxSwDb.toFloat())
+                }
+            } else {
                 engine = EffectiveVolumeEngine.HARDWARE_UAC
                 appliedDb = hwDb
-                // 硬件音量生效时：非静音下软件保持 0dB 直通（Bit-Perfect），0% 时双保险软件静音
+                // 硬件音量生效时：非静音下软件保持 0dB 直通（Bit-Perfect），0% 时双保险软件静音；
+                // 硬件 SET_CUR 走 CONFLATED 合并通道异步下发，拖动滑块丝滑零卡顿
                 UsbAudioNative.nativeSetSoftwareVolumeDb(0.0f, isMute, 0.0f)
-            } else {
-                // 硬件 SET_CUR 失败时自动回退软件对数音量，确保护耳绝不失效
-                val maxDb = VolumeMath.percentToDb(effectiveLimit, VolumeMath.DEFAULT_MIN_DB, VolumeMath.DEFAULT_MAX_DB)
-                engine = EffectiveVolumeEngine.SOFTWARE_LOG
-                UsbAudioNative.nativeSetSoftwareVolumeDb(appliedDb.toFloat(), isMute, maxDb.toFloat())
+                hwVolChannel.trySend(
+                    HwVolCommand(
+                        hwDb = hwDb,
+                        isMute = isMute,
+                        fallbackSwDb = appliedDb,
+                        fallbackMaxDb = maxSwDb,
+                        expectSoftwareUnity = true,
+                    )
+                )
             }
         } else {
             // 软件对数模式（或无硬件音量 DAC）
-            val maxDb = VolumeMath.percentToDb(effectiveLimit, VolumeMath.DEFAULT_MIN_DB, VolumeMath.DEFAULT_MAX_DB)
             engine = EffectiveVolumeEngine.SOFTWARE_LOG
             if (connected) {
-                if (hasHwVol) UsbAudioNative.nativeSetHardwareVolumeDb(0.0f, false)
-                UsbAudioNative.nativeSetSoftwareVolumeDb(appliedDb.toFloat(), isMute, maxDb.toFloat())
+                if (hasHwVol) {
+                    if (syncHw) {
+                        UsbAudioNative.nativeSetHardwareVolumeDb(0.0f, false)
+                    } else {
+                        hwVolChannel.trySend(HwVolCommand(0.0, false, appliedDb, maxSwDb, expectSoftwareUnity = false))
+                    }
+                }
+                UsbAudioNative.nativeSetSoftwareVolumeDb(appliedDb.toFloat(), isMute, maxSwDb.toFloat())
             }
         }
 

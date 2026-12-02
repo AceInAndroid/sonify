@@ -5,9 +5,7 @@ set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 # ---------------------------------------------------------------------------
-# libusb 1.0.27 —— 直接以源码编译（tarball 不带 CMakeLists，手工列源文件）
-# Android 下 linux_usbfs.h 用 !defined(__ANDROID__) 把 netlink 全跳过，
-# 所以 linux_netlink.c 不必编译。
+# libusb 1.0.27 —— 直接以源码编译（Android 下通过 !defined(__ANDROID__) 跳过 netlink）
 # ---------------------------------------------------------------------------
 set(LIBUSB_DIR ${CMAKE_CURRENT_SOURCE_DIR}/../../../../third_party/libusb)
 
@@ -23,24 +21,28 @@ add_library(usb STATIC
         ${LIBUSB_DIR}/libusb/os/threads_posix.c
 )
 
-# android/config.h 是 libusb 官方给 Android 的配置头，
-# 把它所在目录塞进 include path，让 libusbi.h 的 #include <config.h> 命中
 target_include_directories(usb PRIVATE
         ${LIBUSB_DIR}/android
         ${LIBUSB_DIR}
         ${LIBUSB_DIR}/libusb
         ${LIBUSB_DIR}/libusb/os
 )
-target_compile_options(usb PRIVATE -fvisibility=hidden -pthread -Wno-unused-parameter)
+target_compile_options(usb PRIVATE
+        -fvisibility=hidden
+        -pthread
+        -Wno-unused-parameter
+        $<$<NOT:$<CONFIG:Debug>>:-O3>
+)
 target_link_libraries(usb PUBLIC log)
 
 # ---------------------------------------------------------------------------
-# 我们的音频库
+# Sonify Bit-Perfect USB Audio (UAC1/UAC2) 原生引擎
 # ---------------------------------------------------------------------------
 add_library(hifiaudio SHARED
         uac_desc.cpp
         uac_stream.cpp
         test_tone.cpp
+        pcm_resampler.cpp
         pcm_ring_buffer.cpp
         jni_bridge.cpp
 )
@@ -49,5 +51,14 @@ target_include_directories(hifiaudio PRIVATE
         ${LIBUSB_DIR}/libusb
 )
 
-target_compile_options(hifiaudio PRIVATE -Wall -Wextra -Wno-unused-parameter -fno-exceptions -fno-rtti)
+target_compile_options(hifiaudio PRIVATE
+        -Wall
+        -Wextra
+        -Wno-unused-parameter
+        -fno-exceptions
+        -fno-rtti
+        -fvisibility=hidden
+        $<$<NOT:$<CONFIG:Debug>>:-O3>
+        $<$<CONFIG:Debug>:-O2>
+)
 target_link_libraries(hifiaudio PRIVATE usb android log)

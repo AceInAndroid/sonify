@@ -26,6 +26,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.suspendCancellableCoroutine
 import java.io.IOException
+import java.util.concurrent.Executors
 import kotlin.coroutines.resume
 
 data class UsbConnectionState(
@@ -71,6 +72,11 @@ class UsbAudioManager(
 
     private val claimedInterfaces = mutableListOf<UsbInterface>()
 
+    /** 专用串行 USB 控制线程：将热拔出 close() / nativeClose() 从主线程卸载，彻底避免 ANR */
+    private val usbIoExecutor = Executors.newSingleThreadExecutor { r ->
+        Thread(r, "SonifyUsbCtrl").apply { isDaemon = true }
+    }
+
     private val _state = MutableStateFlow(UsbConnectionState())
     val state: StateFlow<UsbConnectionState> = _state.asStateFlow()
 
@@ -98,8 +104,9 @@ class UsbAudioManager(
                     appendLog(s(R.string.usb_log_detached))
                     val current = openedDevice
                     if (current != null && list.none { it.deviceName == current.deviceName }) {
-                        close()
+                        // 先通知播放器立即暂停，再把可能耗时的 nativeClose/conn.close 卸载到后台串行线程，主线程零阻塞
                         _detachedEvents.tryEmit(Unit)
+                        usbIoExecutor.execute { close() }
                     }
                 }
             }
@@ -220,12 +227,33 @@ class UsbAudioManager(
             ?: return Result.failure(IOException(s(R.string.usb_log_open_null)))
 
         val claimed = mutableListOf<UsbInterface>()
+        val seenIds = mutableSetOf<Int>()
         for (i in 0 until device.interfaceCount) {
             val itf = device.getInterface(i)
             if (itf.interfaceClass != UsbConstants.USB_CLASS_AUDIO) continue
+            // 同一接口号只需 claim 一次（Android getInterface 会把多个 altSetting 展开）
+            if (!seenIds.add(itf.id)) continue
+
+            // 判断该接口是否仅包含录音 IN 端点（带麦小尾巴的麦克风接口被系统占用时不应阻断播放）
+            var hasOutEndpoint = false
+            var hasAnyEndpoint = false
+            for (k in 0 until device.interfaceCount) {
+                val altItf = device.getInterface(k)
+                if (altItf.id != itf.id) continue
+                for (e in 0 until altItf.endpointCount) {
+                    hasAnyEndpoint = true
+                    if (altItf.getEndpoint(e).direction == UsbConstants.USB_DIR_OUT) {
+                        hasOutEndpoint = true
+                    }
+                }
+            }
+            val isCaptureOnly = (itf.interfaceSubclass == 2 && hasAnyEndpoint && !hasOutEndpoint)
+
             val ok = conn.claimInterface(itf, true)
             if (ok) {
                 claimed.add(itf)
+            } else if (isCaptureOnly) {
+                Log.w(TAG, "跳过被系统占用的录音接口 id=${itf.id}，继续初始化播放通路")
             } else {
                 claimed.forEach { runCatching { conn.releaseInterface(it) } }
                 conn.close()
