@@ -1,6 +1,8 @@
 (() => {
   "use strict";
 
+  const ASSET_VER = "1.4.0";
+
   const I18N = {
     zh: {
       pageTitle: "Sonify — Android Bit-Perfect USB 独占 HiFi 播放器",
@@ -23,11 +25,12 @@
       "showcase.eyebrow": "SPOTIFY DARK × VINYL AESTHETICS",
       "showcase.title": "像黑胶一样沉浸，像仪表一样精准",
       "showcase.desc":
-        "点击下方标签浏览全部 7 个核心实机界面（含 MOONRIVER 3 实机 USB 独占链路与硬件仪表）。切换右上角「中文 / EN」，手机画面同步热切换对应语言实拍。",
+        "点击下方标签浏览全部 8 个 v1.4.0 全屏实机界面（含 MOONRIVER 3 实机 USB 独占链路与横屏黑胶 × 歌词）。切换右上角「中文 / EN」，手机画面同步热切换对应语言实拍。",
       "tabs.now_playing": "黑胶播放页",
+      "tabs.landscape_vinyl": "横屏黑胶歌词",
       "tabs.audio_output": "音频输出与链路",
       "tabs.usb_dac": "USB DAC 仪表",
-      "tabs.lyrics": "流体光晕歌词",
+      "tabs.lyrics": "暗夜微尘歌词",
       "tabs.library": "无损音乐库",
       "tabs.global_search": "跨源全局搜索",
       "tabs.settings": "设置与双语",
@@ -111,11 +114,12 @@
       "showcase.eyebrow": "SPOTIFY DARK × VINYL AESTHETICS",
       "showcase.title": "Immersive like Vinyl. Precise like a Lab.",
       "showcase.desc":
-        "Explore all 7 real-device screens—including live MOONRIVER 3 USB Exclusive signal path & telemetry. Toggle Chinese / EN in the top bar to hot-swap every phone mockup.",
+        "Explore all 8 real-device screens—including live MOONRIVER 3 USB Exclusive signal path & Landscape Vinyl × Lyrics. Toggle Chinese / EN in the top bar to hot-swap every phone mockup.",
       "tabs.now_playing": "Now Playing",
+      "tabs.landscape_vinyl": "Landscape Vinyl",
       "tabs.audio_output": "Signal Path",
       "tabs.usb_dac": "USB DAC",
-      "tabs.lyrics": "Aurora Lyrics",
+      "tabs.lyrics": "Vinyl Noir Lyrics",
       "tabs.library": "Music Library",
       "tabs.global_search": "Global Search",
       "tabs.settings": "Settings & i18n",
@@ -184,29 +188,53 @@
   const SCREENS = {
     now_playing: {
       zh: {
-        tag: "01 / 07 · NOW PLAYING",
+        tag: "01 / 08 · NOW PLAYING",
         title: "黑胶全屏播放页 & USB 硬件音量",
-        body: "纯 Canvas 60fps 绘制旋转黑胶与静止 45° 高光，自动提取专辑主色渲染暗调氛围渐变；实时展示「FLAC → ● USB 独占 44.1k/32b」信号胶囊、常驻 UAC 硬件衰减音量条（-42.4 dB）与 60% 护耳上限。",
+        body: "边到边全屏黑胶播放视图，纯 Canvas 60fps 渲染旋转黑胶与静止 45° 高光并提取专辑主色背景；顶栏支持一键横屏切换与平滑折叠回归曲库，底部常驻 UAC 硬件衰减音量条（-60.0 dB · 25% 安全起步）与 60% 护耳上限。",
         bullets: [
-          "FLAC / WAV 原生采样率与实际 USB 协商位深实时透明展示",
-          "底部直接控制 DAC 硬件音量并标注 60% 护耳硬上限，保持 PCM 位精确直通",
-          "轻触唱片进入 Zen Vinyl 纯享黑胶，支持真·无缝播放与 5ms 防爆音淡变",
+          "FLAC 44.1k/16b 原生采样率与 USB 独占 44.1k/32b 协商规格实时透明展示",
+          "顶栏一键切换横屏桌面模式或左上角平滑折叠缩放回归曲库 MiniPlayer",
+          "底部直接调节 DAC 硬件音量并锁定 60% 护耳上限，保持 PCM 位精确直通",
         ],
       },
       en: {
-        tag: "01 / 07 · NOW PLAYING",
-        title: "Spinning Vinyl & Hardware Volume Bar",
-        body: "Pure Canvas 60fps vinyl disc with fixed 45° specular sheen and album-derived ambient glow. Shows the live FLAC → USB Exclusive signal badge, embedded UAC hardware attenuator bar (-42.4 dB), and 60% Ear Guard ceiling.",
+        tag: "01 / 08 · NOW PLAYING",
+        title: "Full-Screen Vinyl & USB Hardware Volume",
+        body: "Edge-to-edge full-screen vinyl player powered by 60fps Canvas rotation with fixed 45° specular sheen and album-derived ambient glow. Features top-bar landscape rotation, smooth collapse-to-library, embedded UAC hardware attenuator (-60.0 dB · 25% safe startup), and 60% Ear Guard ceiling.",
         bullets: [
-          "Transparent source format to negotiated USB DAC output badge",
+          "Transparent source format (FLAC) to negotiated USB Exclusive output badge",
+          "One-tap landscape Vinyl × Lyrics transition & smooth top-left dock back to library",
           "Direct UAC hardware volume slider with 60% Ear Guard ceiling indicator",
-          "One-tap Zen Vinyl mode, true gapless playback & 5ms click-free fades",
+        ],
+      },
+    },
+    landscape_vinyl: {
+      landscape: true,
+      zh: {
+        tag: "02 / 08 · LANDSCAPE VINYL × LYRICS",
+        title: "横屏「黑胶 × 歌词」沉浸桌面模式",
+        body: "双阶段跨屏无黑闪旋转进入横屏双栏桌面布局：左栏提供极简 < 返回、左对齐 60fps 同步歌词、强调色细进度条与胶囊播控；右栏半露超大封面着色旋转黑胶与缘边星尘微粒，右上三键支持屏幕常亮、氛围切换与一键切回竖屏。",
+        bullets: [
+          "横竖屏交错入场/退场无缝衔接，零重建、零断音切换",
+          "超大唱片自适应专辑封面着色，外缘围绕暗夜微尘与星尘光晕",
+          "右上三键集成屏幕常亮锁、暗夜微尘/极光氛围抽屉与竖屏还原",
+        ],
+      },
+      en: {
+        landscape: true,
+        tag: "02 / 08 · LANDSCAPE VINYL × LYRICS",
+        title: "Landscape Vinyl × Lyrics Desk Mode",
+        body: "Two-stage crossfade rotation brings a focused two-column desk layout: left column with minimal < back button, left-aligned progressive lyrics, accent seekbar, and capsule controls; right column with an oversized album-tinted spinning vinyl, edge dust glow, and keep-screen-on / ambiance / rotate-back controls.",
+        bullets: [
+          "Zero audio interruption and staggered crossfade across orientation changes",
+          "Oversized album-tinted spinning vinyl with Vinyl Noir peripheral dust glow",
+          "Top-right quick toggles for Keep Screen On, Ambiance Sheet & Portrait Return",
         ],
       },
     },
     audio_output: {
       zh: {
-        tag: "02 / 07 · SIGNAL PATH",
+        tag: "03 / 08 · SIGNAL PATH",
         title: "音频输出与完整信号链路面板",
         body: "点击播放页信号胶囊或底部设备名即可拉起实时链路诊断抽屉：清晰确认「Bit-Perfect USB 独占已锁定（绕过 Android 混音）」，逐层透明呈现音频源、UAC2 输出协商、实测晶振反馈频率与缓冲水位，并支持一键在 USB DAC 与本机输出之间无缝切换。",
         bullets: [
@@ -216,7 +244,7 @@
         ],
       },
       en: {
-        tag: "02 / 07 · SIGNAL PATH",
+        tag: "03 / 08 · SIGNAL PATH",
         title: "Audio Output & Bit-Perfect Signal Path",
         body: "Tap the signal pill or output name on Now Playing to inspect the live end-to-end audio chain: confirms Bit-Perfect USB Exclusive lock (Android mixer bypassed) with source spec, UAC2 negotiated format, measured DAC clock feedback, and one-tap output switching.",
         bullets: [
@@ -228,9 +256,9 @@
     },
     usb_dac: {
       zh: {
-        tag: "03 / 07 · USB DAC TELEMETRY",
+        tag: "04 / 08 · USB DAC TELEMETRY",
         title: "USB DAC 独占仪表与实测晶振监控",
-        body: "接入小尾巴后实时呈现「● USB 独占输出运行中」状态卡片与 2×2 工程仪表：协商采样率（44100 Hz）、位深容器（32b / 4B）、异步 Feedback 实测频率（44099.6 Hz）与缓冲/欠载计数（172ms · 0/224），下方完整列出 VID/PID 与 440Hz/1kHz 工程测试音。",
+        body: "全屏沉浸呈现「● USB 独占输出运行中」状态卡片与 2×2 工程仪表：协商采样率（44100 Hz）、位深容器（32b / 4B）、异步 Feedback 实测频率（44099.6 Hz）与缓冲/欠载计数（176ms · 0/0/0），底部完整展示 VID/PID 与悬浮 MiniPlayer。",
         bullets: [
           "实拍水月雨 MOONRIVER 3（VID 0x35D8 / PID 0x43DA）UAC2 高速直通运行状态",
           "16.16 定点异步 Feedback 闭环锁频，长时间息屏播放稳定零欠载",
@@ -238,9 +266,9 @@
         ],
       },
       en: {
-        tag: "03 / 07 · USB DAC TELEMETRY",
+        tag: "04 / 08 · USB DAC TELEMETRY",
         title: "USB DAC Dashboard & Live Crystal Telemetry",
-        body: "Real-time dashboard showing USB Exclusive Streaming Active on Moondrop MOONRIVER 3 with a 2×2 engineering telemetry grid: negotiated sample rate (44100 Hz), bit depth/slot (32b / 4B), measured async feedback (44099.6 Hz), and buffer/underruns (172ms · 0/224).",
+        body: "Edge-to-edge dashboard showing USB Exclusive Streaming Active on Moondrop MOONRIVER 3 with a 2×2 engineering telemetry grid: negotiated sample rate (44100 Hz), bit depth/slot (32b / 4B), measured async feedback (44099.6 Hz), and buffer/underruns (176ms · 0/0/0).",
         bullets: [
           "Live capture on Moondrop MOONRIVER 3 (VID 0x35D8 / PID 0x43DA, UAC2 High-Speed)",
           "Closed-loop 16.16 async feedback keeps crystal lock within < 10 ppm, 0 underruns",
@@ -250,19 +278,19 @@
     },
     lyrics: {
       zh: {
-        tag: "04 / 07 · AURORA LYRICS",
-        title: "流体多色光晕 & 60fps 流光扫色歌词",
-        body: "兼容 Android 10+ 的边到边流体多色光晕背景，逐句 60fps 流光扫色高亮与距离景深羽化；支持本地 LRC、内嵌标签、Subsonic 与 LRCLIB 在线五级瀑布自动匹配与实时偏移微调。",
+        tag: "05 / 08 · VINYL NOIR LYRICS",
+        title: "黑胶暗夜微尘 & 60fps 沉浸歌词",
+        body: "全新「黑胶暗夜微尘（Vinyl Noir）」氛围主动避让中央歌词正文区域，边到边微粒轻轻浮动且暂停零耗电；极简左上角 < 退出键与右上横屏入口搭配逐句 60fps 亮白扫色、LRCLIB 五级瀑布匹配与实时样式面板。",
         bullets: [
-          "60fps 逐句流光扫色 / 柔光纯白 / 主题强调色 / 玻璃聚焦条",
-          "自动识别 UTF-8 / UTF-16 / GB18030，支持增强型逐字时间戳与译文",
-          "底部所见即所得样式面板：字体、字号、行距与对齐实时预览",
+          "极简左上 < 返回键 + 右上角风格抽屉/横屏切换，5 秒自动进入纯享阅读态",
+          "60fps 逐句流光扫色 / 柔光纯白 / 主题强调色 / 玻璃聚焦条四套高亮风格",
+          "支持 UTF-8 / UTF-16 / GB18030 自动解码、逐字时间戳与实时偏移微调",
         ],
       },
       en: {
-        tag: "04 / 07 · AURORA LYRICS",
-        title: "Fluid Aurora & 60fps Progressive Sweep Lyrics",
-        body: "Edge-to-edge multi-color fluid aurora backdrop smooth on Android 10+, paired with 60fps Progressive Sweep lyric highlight, depth-of-field feathering, and a 5-tier lyrics engine with LRCLIB online matching.",
+        tag: "05 / 08 · VINYL NOIR LYRICS",
+        title: "Vinyl Noir Particles & 60fps Synced Lyrics",
+        body: "Default Vinyl Noir dark dust engine keeps the central lyric lane crisp while glowing delicately at the periphery (zero battery drain when paused). Features minimal < exit, landscape switch, 60fps Progressive Sweep, and 5-tier LRCLIB lyric waterfall.",
         bullets: [
           "4 highlight styles: Progressive Sweep, Pure Glow, Accent Tint, Capsule",
           "Auto-decodes UTF-8/UTF-16/GB18030, enhanced word timestamps & translations",
@@ -272,7 +300,7 @@
     },
     library: {
       zh: {
-        tag: "05 / 07 · MUSIC LIBRARY",
+        tag: "06 / 08 · MUSIC LIBRARY",
         title: "毫秒级无损音乐库 & 多源融合",
         body: "自研二进制无损头解析器秒扫 FLAC / WAV / MP3 / M4A / OGG / OPUS，支持专辑封面网格、艺人、文件夹、自定义歌单与 Subsonic 远程曲库一键切换，首页保留「继续上次播放」断点卡片。",
         bullets: [
@@ -282,7 +310,7 @@
         ],
       },
       en: {
-        tag: "05 / 07 · MUSIC LIBRARY",
+        tag: "06 / 08 · MUSIC LIBRARY",
         title: "Instant Lossless Library & Multi-Source Hub",
         body: "Custom binary header parser scans FLAC, WAV, MP3, M4A, OGG & OPUS in milliseconds. Switch effortlessly between local albums, artists, folders, playlists, and self-hosted Subsonic servers.",
         bullets: [
@@ -294,17 +322,17 @@
     },
     global_search: {
       zh: {
-        tag: "06 / 07 · GLOBAL SEARCH",
+        tag: "07 / 08 · GLOBAL SEARCH",
         title: "全屏跨源全局搜索 & 歌词搜歌",
-        body: "一框聚合检索本地歌曲、专辑、艺人、自建歌单、Subsonic 远程曲库（search3）以及本地/缓存 .lrc 歌词片段，点击歌词命中行直达对应秒数起播。",
+        body: "一框聚合检索本地歌曲、专辑、艺人、自建歌单、Subsonic 远程曲库（search3）以及本地/缓存 .lrc 歌词片段，支持按音频规格（如 FLAC）同时检索本地与远程无损曲目并直接起播。",
         bullets: [
           "内置简繁互通归一化（搜「周杰伦 叶惠美」秒中「周杰倫 葉惠美」）",
-          "支持音频规格筛选检索（如 FLAC 96k）与快捷发现卡片",
-          "暖金命中词高亮 + 最近 12 条持久化搜索历史",
+          "支持音频规格筛选检索（如 FLAC 48k / 96k）与远程 Subsonic 联合分组",
+          "暖金命中词高亮 + 最近 12 条持久化搜索历史与软键盘自动恢复全屏",
         ],
       },
       en: {
-        tag: "06 / 07 · GLOBAL SEARCH",
+        tag: "07 / 08 · GLOBAL SEARCH",
         title: "Full-Screen Cross-Source & Lyrics Search",
         body: "Unified instant search spanning local songs, albums, artists, playlists, remote Subsonic servers (search3), and local/cached .lrc lyrics—jump directly to the matched timestamp.",
         bullets: [
@@ -316,7 +344,7 @@
     },
     settings: {
       zh: {
-        tag: "07 / 07 · SETTINGS & I18N",
+        tag: "08 / 08 · SETTINGS & I18N",
         title: "极简分组设置 & 零中断双语热切换",
         body: "覆盖 USB 策略、四重护耳上限、深色底色与强调色、沉浸模式、歌词样式、WiFi 传歌、Subsonic 与应用内安全更新。切换「跟随系统 / 简体中文 / English」1 帧生效，绝不打断 USB DAC 播放。",
         bullets: [
@@ -326,7 +354,7 @@
         ],
       },
       en: {
-        tag: "07 / 07 · SETTINGS & I18N",
+        tag: "08 / 08 · SETTINGS & I18N",
         title: "Minimalist Settings & Zero-Interruption i18n",
         body: "Fine-tune USB policy, 4-layer ear guard, dark canvas & accent themes, immersive mode, lyrics styling, WiFi transfer, Subsonic, and SHA-256 verified updates. Switch English / Simplified Chinese in 1 frame without interrupting USB audio.",
         bullets: [
@@ -381,7 +409,7 @@
     // Swap Hero screenshot to matching language
     const heroImg = $("#heroScreenshot");
     if (heroImg) {
-      heroImg.src = `/assets/screenshots/${currentLang}/now_playing.webp`;
+      heroImg.src = `/assets/screenshots/${currentLang}/now_playing.webp?v=${ASSET_VER}`;
     }
 
     // Re-render current showcase screen in chosen language
@@ -394,14 +422,25 @@
   function renderScreen(screenKey) {
     if (!SCREENS[screenKey]) return;
     currentScreen = screenKey;
-    const data = SCREENS[screenKey][currentLang];
+    const screenCfg = SCREENS[screenKey];
+    const data = screenCfg[currentLang];
+    const isLandscape = Boolean(screenCfg.landscape);
     const stage = $("#showcaseStage");
+    const phone = $("#showcasePhone");
     const img = $("#showcaseImg");
 
-    if (stage) stage.setAttribute("data-theme", screenKey);
+    if (stage) {
+      stage.setAttribute("data-theme", screenKey);
+      stage.classList.toggle("is-landscape", isLandscape);
+    }
+    if (phone) {
+      phone.classList.toggle("is-landscape", isLandscape);
+    }
     if (img) {
-      const nextSrc = `/assets/screenshots/${currentLang}/${screenKey}.webp`;
-      if (!img.src.endsWith(nextSrc)) {
+      img.width = isLandscape ? 540 : 310;
+      img.height = isLandscape ? 249 : 672;
+      const nextSrc = `/assets/screenshots/${currentLang}/${screenKey}.webp?v=${ASSET_VER}`;
+      if (img.getAttribute("src") !== nextSrc) {
         img.style.opacity = "0.25";
         img.onload = () => {
           img.style.opacity = "1";

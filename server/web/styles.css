@@ -550,6 +550,25 @@ img {
 
 .phone-showcase {
   width: 296px;
+  transition: width 0.28s ease, border-radius 0.28s ease, padding 0.28s ease;
+}
+
+.phone-showcase.is-landscape {
+  width: min(560px, 100%);
+  border-radius: 30px;
+  padding: 9px;
+}
+
+.phone-showcase.is-landscape .phone-notch {
+  top: 50%;
+  left: 15px;
+  transform: translateY(-50%);
+  width: 6px;
+  height: 56px;
+}
+
+.phone-showcase.is-landscape img {
+  border-radius: 22px;
 }
 
 .phone-notch {
@@ -678,6 +697,10 @@ img {
   overflow: hidden;
 }
 
+.showcase-stage.is-landscape {
+  grid-template-columns: minmax(0, 1.25fr) minmax(0, 0.85fr);
+}
+
 .showcase-glow {
   position: absolute;
   width: 480px;
@@ -693,6 +716,9 @@ img {
   pointer-events: none;
 }
 
+.showcase-stage[data-theme="landscape_vinyl"] .showcase-glow {
+  background: radial-gradient(circle, #3558b8, transparent 70%);
+}
 .showcase-stage[data-theme="audio_output"] .showcase-glow {
   background: radial-gradient(circle, #1ed760, transparent 70%);
 }
@@ -1311,8 +1337,13 @@ img {
 @media (max-width: 980px) {
   .hero-grid,
   .showcase-stage,
+  .showcase-stage.is-landscape,
   .hardware-card {
     grid-template-columns: 1fr;
+  }
+
+  .phone-showcase.is-landscape {
+    width: min(540px, 100%);
   }
 
   .hero {
@@ -1387,6 +1418,16 @@ img {
 
   .phone-showcase {
     width: 252px;
+  }
+
+  .phone-showcase.is-landscape {
+    width: 100%;
+    border-radius: 22px;
+    padding: 7px;
+  }
+
+  .phone-showcase.is-landscape img {
+    border-radius: 16px;
   }
 
   .nav-actions .btn-primary {

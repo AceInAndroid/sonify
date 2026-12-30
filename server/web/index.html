@@ -7,7 +7,7 @@
   <title>Sonify — Android Bit-Perfect USB 独占 HiFi 播放器</title>
   <meta name="description" content="Sonify 是一款开源 Android Bit-Perfect USB Audio Class (UAC1/UAC2) 独占 HiFi 音乐播放器，绕过 AudioFlinger 重采样，支持最高 384kHz / 32-bit PCM、黑胶视觉、流体光晕同步歌词、四重防炸耳保护与 Subsonic 媒体库。" />
   <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-  <link rel="stylesheet" href="/styles.css" />
+  <link rel="stylesheet" href="/styles.css?v=1.4.0" />
 </head>
 <body>
   <!-- Ambient Background Orbs -->
@@ -128,7 +128,7 @@
               <div class="phone-notch"></div>
               <img
                 id="heroScreenshot"
-                src="/assets/screenshots/zh/now_playing.webp"
+                src="/assets/screenshots/zh/now_playing.webp?v=1.4.0"
                 alt="Sonify Now Playing Vinyl Screen"
                 width="320"
                 height="693"
@@ -158,15 +158,16 @@
           <span class="eyebrow" data-i18n="showcase.eyebrow">SPOTIFY DARK × VINYL AESTHETICS</span>
           <h2 class="section-title" data-i18n="showcase.title">像黑胶一样沉浸，像仪表一样精准</h2>
           <p class="section-desc" data-i18n="showcase.desc">
-            点击下方标签浏览全部 7 个核心实机界面（含 MOONRIVER 3 实机 USB 独占链路与硬件仪表）。切换右上角「中文 / EN」，手机画面同步热切换对应语言实拍。
+            点击下方标签浏览全部 8 个 v1.4.0 全屏实机界面（含 MOONRIVER 3 实机 USB 独占链路与横屏黑胶 × 歌词）。切换右上角「中文 / EN」，手机画面同步热切换对应语言实拍。
           </p>
         </div>
 
         <div class="showcase-tabs" role="tablist" aria-label="App Screens">
           <button type="button" class="tab-pill active" role="tab" aria-selected="true" data-screen="now_playing" data-i18n="tabs.now_playing">黑胶播放页</button>
+          <button type="button" class="tab-pill" role="tab" aria-selected="false" data-screen="landscape_vinyl" data-i18n="tabs.landscape_vinyl">横屏黑胶歌词</button>
           <button type="button" class="tab-pill" role="tab" aria-selected="false" data-screen="audio_output" data-i18n="tabs.audio_output">音频输出与链路</button>
           <button type="button" class="tab-pill" role="tab" aria-selected="false" data-screen="usb_dac" data-i18n="tabs.usb_dac">USB DAC 仪表</button>
-          <button type="button" class="tab-pill" role="tab" aria-selected="false" data-screen="lyrics" data-i18n="tabs.lyrics">流体光晕歌词</button>
+          <button type="button" class="tab-pill" role="tab" aria-selected="false" data-screen="lyrics" data-i18n="tabs.lyrics">暗夜微尘歌词</button>
           <button type="button" class="tab-pill" role="tab" aria-selected="false" data-screen="library" data-i18n="tabs.library">无损音乐库</button>
           <button type="button" class="tab-pill" role="tab" aria-selected="false" data-screen="global_search" data-i18n="tabs.global_search">跨源全局搜索</button>
           <button type="button" class="tab-pill" role="tab" aria-selected="false" data-screen="settings" data-i18n="tabs.settings">设置与双语</button>
@@ -176,11 +177,11 @@
           <div class="showcase-glow" aria-hidden="true"></div>
 
           <div class="showcase-device">
-            <div class="phone-frame phone-showcase">
+            <div class="phone-frame phone-showcase" id="showcasePhone">
               <div class="phone-notch"></div>
               <img
                 id="showcaseImg"
-                src="/assets/screenshots/zh/now_playing.webp"
+                src="/assets/screenshots/zh/now_playing.webp?v=1.4.0"
                 alt="Sonify App Screenshot"
                 width="310"
                 height="672"
@@ -190,7 +191,7 @@
           </div>
 
           <div class="showcase-info">
-            <span class="screen-tag" id="screenTag">01 / 07 · NOW PLAYING</span>
+            <span class="screen-tag" id="screenTag">01 / 08 · NOW PLAYING</span>
             <h3 class="screen-heading" id="screenTitle">黑胶全屏播放页 &amp; 硬件音量</h3>
             <p class="screen-body" id="screenBody">
               纯 Canvas 60fps 绘制旋转黑胶与静止 45° 高光，自动提取专辑主色渲染深邃氛围渐变；实时展示「FLAC → USB 独占」信号胶囊、UAC 硬件衰减音量条与 60% 护耳上限。
@@ -199,9 +200,10 @@
 
             <div class="showcase-thumbs" aria-label="Quick Screen Selector">
               <button type="button" class="thumb-dot active" data-screen="now_playing" aria-label="Now Playing"></button>
+              <button type="button" class="thumb-dot" data-screen="landscape_vinyl" aria-label="Landscape Vinyl & Lyrics"></button>
               <button type="button" class="thumb-dot" data-screen="audio_output" aria-label="Audio Output & Signal Path"></button>
               <button type="button" class="thumb-dot" data-screen="usb_dac" aria-label="USB DAC Telemetry"></button>
-              <button type="button" class="thumb-dot" data-screen="lyrics" aria-label="Aurora Lyrics"></button>
+              <button type="button" class="thumb-dot" data-screen="lyrics" aria-label="Vinyl Noir Lyrics"></button>
               <button type="button" class="thumb-dot" data-screen="library" aria-label="Library"></button>
               <button type="button" class="thumb-dot" data-screen="global_search" aria-label="Global Search"></button>
               <button type="button" class="thumb-dot" data-screen="settings" aria-label="Settings"></button>
@@ -536,6 +538,6 @@
   <!-- Toast Notification -->
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
-  <script src="/app.js"></script>
+  <script src="/app.js?v=1.4.0"></script>
 </body>
 </html>
