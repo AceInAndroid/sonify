@@ -4,12 +4,17 @@ import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -42,15 +47,11 @@ import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.DownloadDone
-import androidx.compose.material.icons.rounded.Favorite
-import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.FullscreenExit
 import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Lyrics
-import androidx.compose.material.icons.rounded.Pause
-import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.RepeatOne
 import androidx.compose.material.icons.rounded.ScreenRotation
@@ -72,6 +73,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -81,6 +83,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -103,19 +106,25 @@ import com.sonify.player.lyrics.OnlineLyricCandidate
 import com.sonify.player.playback.AudioFocusState
 import com.sonify.player.subsonic.SubsonicUri
 import com.sonify.player.ui.LyricsUiState
+import com.sonify.player.ui.components.AnimatedFavoriteButton
+import com.sonify.player.ui.components.AnimatedPlayPauseIcon
 import com.sonify.player.ui.components.BindDialogVolumeControl
 import com.sonify.player.ui.PlaybackUiState
 import com.sonify.player.ui.components.ImmersiveLyricsBackdrop
 import com.sonify.player.ui.components.LandscapeVinylLyricsView
 import com.sonify.player.ui.components.LyricsOverlayView
 import com.sonify.player.ui.components.LyricsStyleActions
+import com.sonify.player.ui.components.SonifyMotion
+import com.sonify.player.ui.components.SonifySheetContainer
 import com.sonify.player.ui.components.VinylDisc
+import com.sonify.player.ui.components.pressScale
 import com.sonify.player.ui.components.toComposeFontFamily
 import com.sonify.player.ui.theme.AmbientColorExtractor
 import com.sonify.player.ui.theme.AmbientPalette
 import com.sonify.player.ui.theme.LocalHiFiColors
 import com.sonify.player.ui.theme.SystemBarsSpec
 import com.sonify.player.ui.theme.formatDuration
+import com.sonify.player.ui.theme.sonifyBottomSheetWindowInsets
 import com.sonify.player.usb.EffectiveVolumeEngine
 import com.sonify.player.usb.UsbConnectionState
 import com.sonify.player.usb.VolumeHudState
@@ -164,6 +173,8 @@ fun NowPlayingScreen(
     onImportLocalLrc: (TrackEntity, Uri) -> Unit = { _, _ -> },
     onClearLyricsOverride: (TrackEntity) -> Unit = {},
     isLandscape: Boolean = false,
+    pendingLandscapeTarget: Boolean? = null,
+    onCollapseDragFraction: (Float) -> Unit = {},
     onToggleLandscape: (Boolean) -> Unit = {},
     onToggleKeepScreenOn: (Boolean) -> Unit = {},
 ) {
@@ -229,6 +240,27 @@ fun NowPlayingScreen(
 
     var verticalDrag by remember { mutableFloatStateOf(0f) }
     var horizontalDrag by remember { mutableFloatStateOf(0f) }
+    var trackSlideDir by remember { mutableIntStateOf(1) }
+
+    val collapseTranslationY by animateFloatAsState(
+        targetValue = SonifyMotion.elasticDragOffset(
+            rawPx = verticalDrag.coerceAtLeast(0f),
+            maxVisualPx = 220f,
+            resistance = 0.65f,
+        ),
+        animationSpec = SonifyMotion.snappySpring(),
+        label = "collapse_drag_y",
+    )
+    val collapseDragScale = (1f - (collapseTranslationY / 220f) * 0.04f).coerceIn(0.95f, 1f)
+    val artworkDragX by animateFloatAsState(
+        targetValue = SonifyMotion.elasticDragOffset(
+            rawPx = horizontalDrag,
+            maxVisualPx = 92f,
+            resistance = 0.55f,
+        ),
+        animationSpec = SonifyMotion.snappySpring(),
+        label = "artwork_drag_x",
+    )
 
     val screenWidth = LocalConfiguration.current.screenWidthDp
     val targetArtworkSize = if (zenVinylMode) {
@@ -238,13 +270,44 @@ fun NowPlayingScreen(
     }
     val artworkSize by animateDpAsState(
         targetValue = targetArtworkSize,
-        animationSpec = tween(320),
+        animationSpec = tween(320, easing = SonifyMotion.DecelEasing),
         label = "vinyl_size",
     )
 
     val topSafeMod = if (barsSpec.hideStatusBar) Modifier.displayCutoutPadding() else Modifier.statusBarsPadding()
     val bottomSafeMod = if (barsSpec.hideNavBar) Modifier.padding(bottom = 8.dp) else Modifier.navigationBarsPadding()
 
+    val isExitingToLandscape = !isLandscape && pendingLandscapeTarget == true
+    val isExitingToPortrait = isLandscape && pendingLandscapeTarget == false
+    val portraitExitProgress by animateFloatAsState(
+        targetValue = if (isExitingToLandscape) 1f else 0f,
+        animationSpec = tween(SonifyMotion.OrientationTransitionLeadOutMs, easing = SonifyMotion.DecelEasing),
+        label = "portrait_exit_to_ls",
+    )
+
+    var lastIsLandscape by remember { mutableStateOf(isLandscape) }
+    val portraitEnterAnim = remember { Animatable(1f) }
+    LaunchedEffect(isLandscape) {
+        if (lastIsLandscape && !isLandscape) {
+            portraitEnterAnim.snapTo(0f)
+            delay(32)
+            portraitEnterAnim.animateTo(
+                targetValue = 1f,
+                animationSpec = tween(SonifyMotion.PortraitReturnDurationMs, easing = SonifyMotion.DecelEasing),
+            )
+        }
+        lastIsLandscape = isLandscape
+    }
+    val pm = SonifyMotion.portraitReturnMetrics(portraitEnterAnim.value)
+    val controlsEnterOffsetPx = with(androidx.compose.ui.platform.LocalDensity.current) {
+        pm.controlsOffsetFraction * 24.dp.toPx()
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color(0xFF050608))
+    ) {
     if (isLandscape) {
         LandscapeVinylLyricsView(
             track = track,
@@ -252,6 +315,7 @@ fun NowPlayingScreen(
             lyricsState = lyricsState,
             settings = settings,
             ambientPalette = ambientPalette,
+            isExitingToPortrait = isExitingToPortrait,
             onExitLandscape = { onToggleLandscape(false) },
             onTogglePlayPause = onTogglePlayPause,
             onSkipPrev = onSkipPrev,
@@ -266,12 +330,18 @@ fun NowPlayingScreen(
             onClearOverride = { onClearLyricsOverride(track) },
             modifier = Modifier.fillMaxSize(),
         )
-        return
-    }
-
+    } else {
     Box(
         modifier = Modifier
             .fillMaxSize()
+            .graphicsLayer {
+                translationY = collapseTranslationY
+                val exitScale = 1f - 0.08f * portraitExitProgress
+                scaleX = collapseDragScale * exitScale
+                scaleY = collapseDragScale * exitScale
+                rotationZ = -6f * portraitExitProgress
+                alpha = pm.contentAlpha * (1f - portraitExitProgress)
+            }
             .background(
                 Brush.verticalGradient(
                     0.0f to topColor,
@@ -287,22 +357,40 @@ fun NowPlayingScreen(
             .pointerInput(showLyrics) {
                 if (showLyrics) return@pointerInput
                 detectVerticalDragGestures(
-                    onDragStart = { verticalDrag = 0f },
-                    onVerticalDrag = { _, drag -> verticalDrag += drag },
+                    onDragStart = {
+                        verticalDrag = 0f
+                        onCollapseDragFraction(0f)
+                    },
+                    onVerticalDrag = { _, drag ->
+                        verticalDrag = (verticalDrag + drag).coerceAtLeast(0f)
+                        onCollapseDragFraction((verticalDrag / 320f).coerceIn(0f, 1f))
+                    },
                     onDragEnd = {
                         if (verticalDrag > 140f) {
-                            if (zenVinylMode) zenVinylMode = false else onCollapse()
+                            if (zenVinylMode) {
+                                zenVinylMode = false
+                                onCollapseDragFraction(0f)
+                            } else {
+                                onCollapseDragFraction(0f)
+                                onCollapse()
+                            }
+                        } else {
+                            onCollapseDragFraction(0f)
                         }
                         verticalDrag = 0f
-                    }
+                    },
+                    onDragCancel = {
+                        verticalDrag = 0f
+                        onCollapseDragFraction(0f)
+                    },
                 )
             }
     ) {
         // 边到边沉浸式歌词动态背景层（切入歌词页时柔和浮现覆盖整屏，与歌词零接缝融合）
         AnimatedVisibility(
             visible = showLyrics,
-            enter = fadeIn(tween(340)),
-            exit = fadeOut(tween(260)),
+            enter = fadeIn(tween(340, easing = SonifyMotion.DecelEasing)),
+            exit = fadeOut(tween(260, easing = SonifyMotion.DecelEasing)),
             modifier = Modifier.fillMaxSize(),
         ) {
             ImmersiveLyricsBackdrop(
@@ -315,10 +403,21 @@ fun NowPlayingScreen(
             )
         }
 
-        Crossfade(
+        AnimatedContent(
             targetState = showLyrics,
-            animationSpec = tween(260),
-            label = "vinyl_lyrics_crossfade",
+            transitionSpec = {
+                val easing = SonifyMotion.DecelEasing
+                if (targetState) {
+                    (fadeIn(tween(280, easing = easing)) +
+                        scaleIn(initialScale = 0.96f, animationSpec = tween(300, easing = easing))) togetherWith
+                        (fadeOut(tween(200)) + scaleOut(targetScale = 1.03f, animationSpec = tween(220)))
+                } else {
+                    (fadeIn(tween(260, easing = easing)) +
+                        scaleIn(initialScale = 1.03f, animationSpec = tween(280, easing = easing))) togetherWith
+                        (fadeOut(tween(190)) + scaleOut(targetScale = 0.96f, animationSpec = tween(200)))
+                }
+            },
+            label = "vinyl_lyrics_transition",
         ) { inLyrics ->
             if (inLyrics) {
                 LyricsOverlayView(
@@ -366,8 +465,13 @@ fun NowPlayingScreen(
                         .padding(top = 6.dp),
                 ) {
                     IconButton(
-                        onClick = onCollapse,
-                        modifier = Modifier.align(Alignment.CenterStart),
+                        onClick = {
+                            onCollapseDragFraction(0f)
+                            onCollapse()
+                        },
+                        modifier = Modifier
+                            .align(Alignment.CenterStart)
+                            .pressScale(0.84f),
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.KeyboardArrowDown,
@@ -404,7 +508,9 @@ fun NowPlayingScreen(
                         // 横屏黑胶歌词模式切换按钮
                         IconButton(
                             onClick = { onToggleLandscape(true) },
-                            modifier = Modifier.size(40.dp),
+                            modifier = Modifier
+                                .size(40.dp)
+                                .pressScale(0.90f),
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.ScreenRotation,
@@ -421,7 +527,8 @@ fun NowPlayingScreen(
                                 immersiveHintText = ctx.getString(
                                     if (next) R.string.player_immersive_on_hint else R.string.player_immersive_off_hint
                                 )
-                            }
+                            },
+                            modifier = Modifier.pressScale(0.90f),
                         ) {
                             Icon(
                                 imageVector = if (settings.immersiveMusicMode) Icons.Rounded.FullscreenExit
@@ -441,6 +548,12 @@ fun NowPlayingScreen(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .graphicsLayer {
+                        translationX = artworkDragX
+                        scaleX = pm.artworkScale
+                        scaleY = pm.artworkScale
+                        rotationZ = artworkDragX * 0.03f + pm.artworkRotationDeg
+                    }
                     .clickable(
                         indication = null,
                         interactionSource = remember { MutableInteractionSource() },
@@ -457,27 +570,47 @@ fun NowPlayingScreen(
                             onDragStart = { horizontalDrag = 0f },
                             onHorizontalDrag = { _, drag -> horizontalDrag += drag },
                             onDragEnd = {
-                                if (horizontalDrag < -110f) onSkipNext()
-                                else if (horizontalDrag > 110f) onSkipPrev()
+                                if (horizontalDrag < -110f) {
+                                    trackSlideDir = 1
+                                    onSkipNext()
+                                } else if (horizontalDrag > 110f) {
+                                    trackSlideDir = -1
+                                    onSkipPrev()
+                                }
                                 horizontalDrag = 0f
                             },
+                            onDragCancel = { horizontalDrag = 0f },
                         )
                     },
                 contentAlignment = Alignment.Center,
             ) {
-                if (settings.coverStyle == CoverStyle.VINYL) {
-                    VinylDisc(
-                        coverPath = track.coverPath,
-                        isPlaying = playback.isPlaying,
-                        size = artworkSize,
-                        isMini = false,
-                    )
-                } else {
-                    CoverSquare(
-                        coverPath = track.coverPath,
-                        modifier = Modifier.size(artworkSize),
-                        cornerDp = 12,
-                    )
+                AnimatedContent(
+                    targetState = track.path,
+                    transitionSpec = {
+                        val d = trackSlideDir
+                        val easing = SonifyMotion.DecelEasing
+                        (slideInHorizontally(tween(260, easing = easing)) { w -> d * w / 6 } +
+                            fadeIn(tween(240, easing = easing)) +
+                            scaleIn(initialScale = 0.94f, animationSpec = tween(260, easing = easing))) togetherWith
+                            (slideOutHorizontally(tween(190, easing = easing)) { w -> -d * w / 6 } +
+                                fadeOut(tween(170)))
+                    },
+                    label = "artwork_track_switch",
+                ) {
+                    if (settings.coverStyle == CoverStyle.VINYL) {
+                        VinylDisc(
+                            coverPath = track.coverPath,
+                            isPlaying = playback.isPlaying,
+                            size = artworkSize,
+                            isMini = false,
+                        )
+                    } else {
+                        CoverSquare(
+                            coverPath = track.coverPath,
+                            modifier = Modifier.size(artworkSize),
+                            cornerDp = 12,
+                        )
+                    }
                 }
             }
 
@@ -486,6 +619,7 @@ fun NowPlayingScreen(
             // ★ HiFi 核心：实时信号链路双徽章胶囊（显示真实协商值，点击弹诊断 Sheet）
             Row(
                 modifier = Modifier
+                    .pressScale(0.95f)
                     .clip(RoundedCornerShape(999.dp))
                     .background(Color.White.copy(alpha = 0.08f))
                     .border(
@@ -596,37 +730,55 @@ fun NowPlayingScreen(
                 )
                 Spacer(Modifier.weight(1.0f))
             } else {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .graphicsLayer { translationY = controlsEnterOffsetPx }
+                ) {
                 // Spotify 标志性左对齐曲目信息 + 右侧收藏
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Column(Modifier.weight(1f)) {
-                        Text(
-                            text = track.title,
-                            fontSize = 22.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = colors.textPrimary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Spacer(Modifier.height(3.dp))
-                        Text(
-                            text = "${track.artist} · ${track.album}",
-                            fontSize = 14.sp,
-                            color = colors.textSecondary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
+                    AnimatedContent(
+                        targetState = track.path,
+                        transitionSpec = {
+                            val d = trackSlideDir
+                            val easing = SonifyMotion.DecelEasing
+                            (slideInHorizontally(tween(240, easing = easing)) { w -> d * w / 8 } +
+                                fadeIn(tween(220, easing = easing))) togetherWith
+                                (slideOutHorizontally(tween(160)) { w -> -d * w / 8 } + fadeOut(tween(140)))
+                        },
+                        label = "now_playing_meta",
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Column {
+                            Text(
+                                text = track.title,
+                                fontSize = 22.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = colors.textPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Spacer(Modifier.height(3.dp))
+                            Text(
+                                text = "${track.artist} · ${track.album}",
+                                fontSize = 14.sp,
+                                color = colors.textSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                     }
-                    IconButton(onClick = { onToggleFavorite(track) }) {
-                        Icon(
-                            imageVector = if (track.isFavorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-                            contentDescription = stringResource(R.string.player_favorite),
-                            tint = if (track.isFavorite) colors.exclusiveGreen else colors.textSecondary,
-                            modifier = Modifier.size(26.dp),
-                        )
-                    }
+                    AnimatedFavoriteButton(
+                        isFavorite = track.isFavorite,
+                        activeTint = colors.exclusiveGreen,
+                        inactiveTint = colors.textSecondary,
+                        iconSize = 26.dp,
+                        contentDescription = stringResource(R.string.player_favorite),
+                        onClick = { onToggleFavorite(track) },
+                    )
                 }
 
                 Spacer(Modifier.height(10.dp))
@@ -674,20 +826,41 @@ fun NowPlayingScreen(
                 Spacer(Modifier.height(10.dp))
 
                 // Spotify 经典 5 键播控栏（64dp 纯白主播放圆键）
+                val shuffleTint by animateColorAsState(
+                    targetValue = if (playback.shuffleEnabled) colors.exclusiveGreen else colors.textSecondary,
+                    animationSpec = tween(200, easing = SonifyMotion.DecelEasing),
+                    label = "shuffle_tint",
+                )
+                val repeatTint by animateColorAsState(
+                    targetValue = if (playback.repeatMode != Player.REPEAT_MODE_OFF) colors.exclusiveGreen else colors.textSecondary,
+                    animationSpec = tween(200, easing = SonifyMotion.DecelEasing),
+                    label = "repeat_tint",
+                )
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    IconButton(onClick = onToggleShuffle) {
+                    IconButton(
+                        onClick = onToggleShuffle,
+                        modifier = Modifier.pressScale(0.88f),
+                    ) {
                         Icon(
                             imageVector = Icons.Rounded.Shuffle,
                             contentDescription = stringResource(R.string.player_shuffle_mode),
-                            tint = if (playback.shuffleEnabled) colors.exclusiveGreen else colors.textSecondary,
+                            tint = shuffleTint,
                             modifier = Modifier.size(24.dp),
                         )
                     }
-                    IconButton(onClick = onSkipPrev, modifier = Modifier.size(48.dp)) {
+                    IconButton(
+                        onClick = {
+                            trackSlideDir = -1
+                            onSkipPrev()
+                        },
+                        modifier = Modifier
+                            .size(48.dp)
+                            .pressScale(0.88f),
+                    ) {
                         Icon(
                             imageVector = Icons.Rounded.SkipPrevious,
                             contentDescription = stringResource(R.string.player_prev),
@@ -698,19 +871,28 @@ fun NowPlayingScreen(
                     Box(
                         modifier = Modifier
                             .size(66.dp)
+                            .pressScale(0.91f)
                             .clip(CircleShape)
                             .background(Color.White)
                             .clickable { onTogglePlayPause() },
                         contentAlignment = Alignment.Center,
                     ) {
-                        Icon(
-                            imageVector = if (playback.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                            contentDescription = stringResource(if (playback.isPlaying) R.string.common_pause else R.string.common_play),
+                        AnimatedPlayPauseIcon(
+                            isPlaying = playback.isPlaying,
                             tint = Color.Black,
-                            modifier = Modifier.size(38.dp),
+                            size = 38.dp,
+                            contentDescription = stringResource(if (playback.isPlaying) R.string.common_pause else R.string.common_play),
                         )
                     }
-                    IconButton(onClick = onSkipNext, modifier = Modifier.size(48.dp)) {
+                    IconButton(
+                        onClick = {
+                            trackSlideDir = 1
+                            onSkipNext()
+                        },
+                        modifier = Modifier
+                            .size(48.dp)
+                            .pressScale(0.88f),
+                    ) {
                         Icon(
                             imageVector = Icons.Rounded.SkipNext,
                             contentDescription = stringResource(R.string.player_next),
@@ -718,17 +900,19 @@ fun NowPlayingScreen(
                             modifier = Modifier.size(36.dp),
                         )
                     }
-                    IconButton(onClick = onCycleRepeat) {
+                    IconButton(
+                        onClick = onCycleRepeat,
+                        modifier = Modifier.pressScale(0.88f),
+                    ) {
                         val icon = if (playback.repeatMode == Player.REPEAT_MODE_ONE) {
                             Icons.Rounded.RepeatOne
                         } else {
                             Icons.Rounded.Repeat
                         }
-                        val active = playback.repeatMode != Player.REPEAT_MODE_OFF
                         Icon(
                             imageVector = icon,
                             contentDescription = stringResource(R.string.player_repeat_mode),
-                            tint = if (active) colors.exclusiveGreen else colors.textSecondary,
+                            tint = repeatTint,
                             modifier = Modifier.size(24.dp),
                         )
                     }
@@ -845,6 +1029,7 @@ fun NowPlayingScreen(
                 ) {
                     Row(
                         modifier = Modifier
+                            .pressScale(0.94f)
                             .clip(RoundedCornerShape(8.dp))
                             .clickable { onOpenOutputSheet() }
                             .padding(horizontal = 6.dp, vertical = 6.dp),
@@ -869,7 +1054,10 @@ fun NowPlayingScreen(
 
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         val hasLyrics = lyricsState.document != null && !lyricsState.document.isEmpty
-                        IconButton(onClick = { showLyrics = true }) {
+                        IconButton(
+                            onClick = { showLyrics = true },
+                            modifier = Modifier.pressScale(0.88f),
+                        ) {
                             Icon(
                                 imageVector = Icons.Rounded.Lyrics,
                                 contentDescription = stringResource(R.string.player_lyrics),
@@ -879,7 +1067,8 @@ fun NowPlayingScreen(
                         }
                         if (SubsonicUri.isTrackUri(track.path)) {
                             IconButton(
-                                onClick = { if (!isCurrentTrackDownloaded) onDownloadCurrentTrack(track) }
+                                onClick = { if (!isCurrentTrackDownloaded) onDownloadCurrentTrack(track) },
+                                modifier = Modifier.pressScale(0.88f),
                             ) {
                                 Icon(
                                     imageVector = if (isCurrentTrackDownloaded) Icons.Rounded.DownloadDone else Icons.Rounded.Download,
@@ -891,7 +1080,10 @@ fun NowPlayingScreen(
                                 )
                             }
                         }
-                        IconButton(onClick = { onAddCurrentToPlaylist(track) }) {
+                        IconButton(
+                            onClick = { onAddCurrentToPlaylist(track) },
+                            modifier = Modifier.pressScale(0.88f),
+                        ) {
                             Icon(
                                 imageVector = Icons.AutoMirrored.Rounded.PlaylistAdd,
                                 contentDescription = stringResource(R.string.player_add_to_playlist),
@@ -899,7 +1091,10 @@ fun NowPlayingScreen(
                                 modifier = Modifier.size(23.dp),
                             )
                         }
-                        IconButton(onClick = { showQueue = true }) {
+                        IconButton(
+                            onClick = { showQueue = true },
+                            modifier = Modifier.pressScale(0.88f),
+                        ) {
                             Icon(
                                 imageVector = Icons.AutoMirrored.Rounded.QueueMusic,
                                 contentDescription = stringResource(R.string.player_queue),
@@ -908,6 +1103,7 @@ fun NowPlayingScreen(
                             )
                         }
                     }
+                }
                 }
             }
         }
@@ -952,6 +1148,8 @@ fun NowPlayingScreen(
             }
         }
     }
+    }
+    }
 
     if (showQueue) {
         ModalBottomSheet(
@@ -960,8 +1158,10 @@ fun NowPlayingScreen(
             containerColor = colors.surface1,
             contentColor = colors.textPrimary,
             shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
+            contentWindowInsets = { sonifyBottomSheetWindowInsets() },
         ) {
             BindDialogVolumeControl()
+            SonifySheetContainer {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -976,16 +1176,20 @@ fun NowPlayingScreen(
                 )
                 LazyColumn(modifier = Modifier.fillMaxSize()) {
                     itemsIndexed(playback.queue, key = { idx, t -> "${idx}_${t.path}" }) { idx, item ->
-                        TrackRowItem(
-                            track = item,
-                            isCurrent = idx == playback.currentIndex,
-                            onClick = {
-                                onSelectQueueIndex(idx)
-                                showQueue = false
-                            },
-                        )
+                        Box(modifier = Modifier.animateItem()) {
+                            TrackRowItem(
+                                track = item,
+                                isCurrent = idx == playback.currentIndex,
+                                isPlaying = playback.isPlaying && idx == playback.currentIndex,
+                                onClick = {
+                                    onSelectQueueIndex(idx)
+                                    showQueue = false
+                                },
+                            )
+                        }
                     }
                 }
+            }
             }
         }
     }

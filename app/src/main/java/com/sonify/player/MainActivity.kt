@@ -20,10 +20,18 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -39,6 +47,7 @@ import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -56,9 +65,12 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -68,9 +80,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -105,11 +119,16 @@ import com.sonify.player.ui.components.MiniPlayerBar
 import com.sonify.player.ui.components.OutputDeviceSheet
 import com.sonify.player.ui.components.WebDavBackupSheet
 import com.sonify.player.ui.components.PlaylistEditorDialog
+import com.sonify.player.ui.components.SonifyMotion
 import com.sonify.player.ui.components.SubsonicAccountsSheet
 import com.sonify.player.ui.components.TrackActionSheet
 import com.sonify.player.ui.components.UpdateDialog
 import com.sonify.player.ui.components.VolumeHudOverlay
 import com.sonify.player.ui.components.WifiTransferSheet
+import com.sonify.player.ui.components.pressScale
+import com.sonify.player.ui.components.sonifyPlayerEnterTransition
+import com.sonify.player.ui.components.sonifyPlayerExitTransition
+import com.sonify.player.ui.components.sonifyTabCrossfadeSpec
 import com.sonify.player.ui.screens.GlobalSearchScreen
 import com.sonify.player.ui.screens.LibraryFilter
 import com.sonify.player.ui.screens.LibraryScreen
@@ -120,9 +139,11 @@ import com.sonify.player.ui.screens.UsbDeviceScreen
 import com.sonify.player.ui.theme.HiFiPlayerTheme
 import com.sonify.player.ui.theme.ImmersiveBarRule
 import com.sonify.player.ui.theme.LocalHiFiColors
+import com.sonify.player.ui.theme.LocalSystemBarsSpec
 import com.sonify.player.ui.theme.SystemBarsController
 import com.sonify.player.ui.theme.SystemBarsSpec
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
@@ -176,6 +197,9 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         volumeControlStream = AudioManager.STREAM_MUSIC
         SystemBarsController.enableEdgeToEdge(window)
+        window.attributes = window.attributes.apply {
+            rotationAnimation = android.view.WindowManager.LayoutParams.ROTATION_ANIMATION_CROSSFADE
+        }
         if (intent?.getBooleanExtra(HiFiPlaybackService.EXTRA_OPEN_NOW_PLAYING, false) == true) {
             openPlayerTrigger.value = System.currentTimeMillis()
         }
@@ -317,10 +341,41 @@ private fun HiFiRootScreen(
     val isLandscapeOrientation = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     val isLandscapePlayer = isPlayerSurface && isLandscapeOrientation
 
+    var pendingLandscapeTarget by remember { mutableStateOf<Boolean?>(null) }
+    var playerCollapseDragFraction by remember { mutableFloatStateOf(0f) }
+    var miniPlayerDockPulseKey by remember { mutableIntStateOf(0) }
+    var wasNowPlayingOpen by remember { mutableStateOf(false) }
+
+    LaunchedEffect(pendingLandscapeTarget) {
+        val target = pendingLandscapeTarget ?: return@LaunchedEffect
+        delay(SonifyMotion.OrientationTransitionLeadOutMs.toLong())
+        context.findActivity()?.requestedOrientation = if (target) {
+            ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        } else {
+            ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+        }
+        delay(SonifyMotion.OrientationTransitionTimeoutMs)
+        if (pendingLandscapeTarget == target) {
+            pendingLandscapeTarget = null
+        }
+    }
+
+    LaunchedEffect(isLandscapeOrientation) {
+        if (pendingLandscapeTarget == isLandscapeOrientation) {
+            pendingLandscapeTarget = null
+        }
+    }
+
     LaunchedEffect(showNowPlaying) {
         if (!showNowPlaying) {
+            if (wasNowPlayingOpen) {
+                miniPlayerDockPulseKey++
+            }
+            pendingLandscapeTarget = null
+            playerCollapseDragFraction = 0f
             context.findActivity()?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
         }
+        wasNowPlayingOpen = showNowPlaying
     }
 
     val barsSpec = remember(settings, isPlayerSurface, playback.isPlaying, isLandscapePlayer) {
@@ -331,8 +386,13 @@ private fun HiFiRootScreen(
             isLandscapePlayer = isLandscapePlayer,
         )
     }
-    LaunchedEffect(barsSpec) {
+    val isImeVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+    LaunchedEffect(barsSpec, isImeVisible) {
         onApplySystemBars(barsSpec)
+        if (!isImeVisible) {
+            delay(160)
+            onApplySystemBars(barsSpec)
+        }
     }
 
     LaunchedEffect(openPlayerTrigger) {
@@ -466,6 +526,29 @@ private fun HiFiRootScreen(
     val topSafeModifier = if (barsSpec.hideStatusBar) Modifier.displayCutoutPadding() else Modifier.statusBarsPadding()
     val bottomSafeModifier = if (barsSpec.hideNavBar) Modifier.padding(bottom = 4.dp) else Modifier.navigationBarsPadding()
 
+    CompositionLocalProvider(LocalSystemBarsSpec provides barsSpec) {
+    val playerOverlayOpen = showNowPlaying && playback.currentTrack != null
+    val targetBackdropScale = if (playerOverlayOpen) {
+        SonifyMotion.collapseBackdropScale(playerCollapseDragFraction)
+    } else 1f
+    val targetBackdropAlpha = if (playerOverlayOpen) {
+        SonifyMotion.collapseBackdropAlpha(playerCollapseDragFraction)
+    } else 1f
+    val backdropScale by animateFloatAsState(
+        targetValue = targetBackdropScale,
+        animationSpec = SonifyMotion.smoothSpring(),
+        label = "main_backdrop_scale",
+    )
+    val backdropAlpha by animateFloatAsState(
+        targetValue = targetBackdropAlpha,
+        animationSpec = tween(260, easing = SonifyMotion.DecelEasing),
+        label = "main_backdrop_alpha",
+    )
+    val backdropCornerDp by animateDpAsState(
+        targetValue = if (playerOverlayOpen && playerCollapseDragFraction < 0.85f) 18.dp else 0.dp,
+        animationSpec = tween(280, easing = SonifyMotion.DecelEasing),
+        label = "main_backdrop_corner",
+    )
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -474,126 +557,27 @@ private fun HiFiRootScreen(
         Box(
             modifier = Modifier
                 .fillMaxSize()
+                .graphicsLayer {
+                    scaleX = backdropScale
+                    scaleY = backdropScale
+                    alpha = backdropAlpha
+                }
+                .clip(RoundedCornerShape(backdropCornerDp))
+        ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
                 .then(topSafeModifier)
         ) {
-            when (currentTab) {
+            AnimatedContent(
+                targetState = currentTab,
+                transitionSpec = { sonifyTabCrossfadeSpec() },
+                label = "main_tab_transition",
+            ) { tab ->
+            when (tab) {
                 MainTab.LIBRARY -> {
                     val activeLocalPlId = openLocalPlaylistId
-                    if (showGlobalSearch) {
-                        GlobalSearchScreen(
-                            tracks = tracks,
-                            playlists = localPlaylists,
-                            activeSubsonicServer = activeSubsonicServer,
-                            searchHistory = settings.searchHistory,
-                            currentTrackPath = playback.currentTrack?.path,
-                            onBack = { showGlobalSearch = false },
-                            onAddSearchHistory = { q ->
-                                scope.launch { app.prefs.addSearchHistory(q) }
-                                app.analytics.track("global_search", mapOf("has_remote" to (activeSubsonicServer != null)))
-                            },
-                            onRemoveSearchHistory = { q -> scope.launch { app.prefs.removeSearchHistory(q) } },
-                            onClearSearchHistory = { scope.launch { app.prefs.clearSearchHistory() } },
-                            onSearchRemote = { srvId, q ->
-                                runCatching {
-                                    val creds = app.subsonicRepo.getCredentials(srvId) ?: return@runCatching null
-                                    val res = app.subsonicRepo.client.search3(creds, q)
-                                    app.subsonicRepo.cacheSongs(srvId, res.songs)
-                                    res
-                                }.getOrNull()
-                            },
-                            onPlayTracks = { list, idx, ctxLabel -> vm.playTracks(list, idx, ctxLabel) },
-                            onPlayLyricHit = { track, timeMs ->
-                                vm.playTracks(listOf(track), 0, context.getString(R.string.search_lyrics_queue_label))
-                                if (timeMs > 0L) vm.seekTo(timeMs)
-                            },
-                            onOpenLocalPlaylist = { summary ->
-                                showGlobalSearch = false
-                                scope.launch { app.prefs.setLastLibrarySource(SubsonicRepository.LOCAL_SOURCE_KEY) }
-                                openLocalPlaylistId = summary.playlist.id
-                            },
-                            onOpenRemoteAlbum = { album ->
-                                showGlobalSearch = false
-                                activeSubsonicServer?.let { srv ->
-                                    openLocalPlaylistId = null
-                                    subsonicVm.switchActiveServer(srv)
-                                    subsonicVm.openAlbum(album)
-                                }
-                            },
-                            onTrackMenu = { track ->
-                                trackMenuCtx = TrackMenuContext(track = track)
-                            },
-                            bottomPadding = bottomClearance,
-                        )
-                    } else if (activeLocalPlId != null && selectedSubsonicServer == null) {
-                        val cachedPl = remember(activeLocalPlId, localPlaylists) {
-                            localPlaylists.firstOrNull { it.playlist.id == activeLocalPlId }?.playlist
-                        }
-                        val plEntity by remember(activeLocalPlId) {
-                            libraryVm.observeLocalPlaylist(activeLocalPlId)
-                        }.collectAsState(initial = cachedPl)
-                        val plItems by remember(activeLocalPlId) {
-                            libraryVm.observeLocalPlaylistTracks(activeLocalPlId)
-                        }.collectAsState(initial = emptyList())
-
-                        val currentPl = plEntity ?: cachedPl
-                        if (currentPl != null) {
-                            val autoCovers = remember(plItems) {
-                                plItems.mapNotNull { it.track.coverPath?.takeIf { c -> c.isNotBlank() } }
-                                    .distinct()
-                                    .take(4)
-                            }
-                            val sortField = TrackSortField.fromNameOrDefault(currentPl.sortField, TrackSortField.CUSTOM)
-                            PlaylistDetailScreen(
-                                title = currentPl.name,
-                                description = currentPl.description,
-                                isRemotePlaylist = false,
-                                customCoverPath = currentPl.customCoverPath,
-                                autoCovers = autoCovers,
-                                items = plItems,
-                                sortField = sortField,
-                                sortAscending = currentPl.sortAscending,
-                                currentTrackPath = playback.currentTrack?.path,
-                                downloadsByPath = downloadsByPath,
-                                onBack = { openLocalPlaylistId = null },
-                                onPlayTracks = { list, idx, label -> vm.playTracks(list, idx, label) },
-                                onShufflePlay = { list, label ->
-                                    if (list.isNotEmpty()) vm.playTracks(list.shuffled(), 0, context.getString(R.string.lib_shuffle_suffix, label))
-                                },
-                                onChangeSort = { field, asc ->
-                                    libraryVm.setLocalPlaylistSort(currentPl.id, field, asc)
-                                },
-                                onEditPlaylist = {
-                                    playlistEditorMode = PlaylistEditorMode.EditLocal(currentPl, autoCovers)
-                                },
-                                onDeletePlaylist = {
-                                    libraryVm.deleteLocalPlaylist(currentPl.id, currentPl.name) {
-                                        openLocalPlaylistId = null
-                                    }
-                                },
-                                onOpenAddTracks = {
-                                    addPickerTarget = AddPickerTarget.Local(
-                                        playlist = currentPl,
-                                        existingPaths = plItems.map { it.track.path }.toSet(),
-                                    )
-                                },
-                                onDownloadPlaylist = { remoteList -> libraryVm.enqueueDownload(remoteList) },
-                                onMoveTrack = { trackPath, up ->
-                                    libraryVm.moveTrackInLocalPlaylist(currentPl.id, trackPath, up)
-                                },
-                                onTrackMenu = { track ->
-                                    trackMenuCtx = TrackMenuContext(track = track, localPlaylistId = currentPl.id)
-                                },
-                                onBatchAddToPlaylist = { list -> pendingAddTracks = list },
-                                onBatchDownload = { list -> libraryVm.enqueueDownload(list) },
-                                onBatchRemoveFromPlaylist = { items ->
-                                    libraryVm.removeTracksFromLocalPlaylist(currentPl.id, items.map { it.track.path })
-                                },
-                                bottomPadding = bottomClearance,
-                            )
-                        } else {
-                            LaunchedEffect(Unit) { openLocalPlaylistId = null }
-                        }
-                    } else {
+                    Box(modifier = Modifier.fillMaxSize()) {
                         LibraryScreen(
                             tracks = tracks,
                             localPlaylists = localPlaylists,
@@ -701,6 +685,141 @@ private fun HiFiRootScreen(
                             onSelectFilter = { libraryFilter = it },
                             bottomPadding = bottomClearance,
                         )
+
+                        // 本地歌单详情叠加浮层（右入右出，保留曲库滚动位置）
+                        androidx.compose.animation.AnimatedVisibility(
+                            visible = activeLocalPlId != null && selectedSubsonicServer == null && !showGlobalSearch,
+                            enter = slideInHorizontally(tween(SonifyMotion.PageTransitionMs, easing = SonifyMotion.DecelEasing)) { it / 4 } +
+                                fadeIn(tween(220, easing = SonifyMotion.DecelEasing)),
+                            exit = slideOutHorizontally(tween(SonifyMotion.SheetExitDurationMs, easing = SonifyMotion.DecelEasing)) { it / 4 } +
+                                fadeOut(tween(160)),
+                        ) {
+                            val plId = activeLocalPlId ?: return@AnimatedVisibility
+                            val cachedPl = remember(plId, localPlaylists) {
+                                localPlaylists.firstOrNull { it.playlist.id == plId }?.playlist
+                            }
+                            val plEntity by remember(plId) {
+                                libraryVm.observeLocalPlaylist(plId)
+                            }.collectAsState(initial = cachedPl)
+                            val plItems by remember(plId) {
+                                libraryVm.observeLocalPlaylistTracks(plId)
+                            }.collectAsState(initial = emptyList())
+
+                            val currentPl = plEntity ?: cachedPl
+                            if (currentPl != null) {
+                                val autoCovers = remember(plItems) {
+                                    plItems.mapNotNull { it.track.coverPath?.takeIf { c -> c.isNotBlank() } }
+                                        .distinct()
+                                        .take(4)
+                                }
+                                val sortField = TrackSortField.fromNameOrDefault(currentPl.sortField, TrackSortField.CUSTOM)
+                                PlaylistDetailScreen(
+                                    title = currentPl.name,
+                                    description = currentPl.description,
+                                    isRemotePlaylist = false,
+                                    customCoverPath = currentPl.customCoverPath,
+                                    autoCovers = autoCovers,
+                                    items = plItems,
+                                    sortField = sortField,
+                                    sortAscending = currentPl.sortAscending,
+                                    currentTrackPath = playback.currentTrack?.path,
+                                    isPlaying = playback.isPlaying,
+                                    downloadsByPath = downloadsByPath,
+                                    onBack = { openLocalPlaylistId = null },
+                                    onPlayTracks = { list, idx, label -> vm.playTracks(list, idx, label) },
+                                    onShufflePlay = { list, label ->
+                                        if (list.isNotEmpty()) vm.playTracks(list.shuffled(), 0, context.getString(R.string.lib_shuffle_suffix, label))
+                                    },
+                                    onChangeSort = { field, asc ->
+                                        libraryVm.setLocalPlaylistSort(currentPl.id, field, asc)
+                                    },
+                                    onEditPlaylist = {
+                                        playlistEditorMode = PlaylistEditorMode.EditLocal(currentPl, autoCovers)
+                                    },
+                                    onDeletePlaylist = {
+                                        libraryVm.deleteLocalPlaylist(currentPl.id, currentPl.name) {
+                                            openLocalPlaylistId = null
+                                        }
+                                    },
+                                    onOpenAddTracks = {
+                                        addPickerTarget = AddPickerTarget.Local(
+                                            playlist = currentPl,
+                                            existingPaths = plItems.map { it.track.path }.toSet(),
+                                        )
+                                    },
+                                    onDownloadPlaylist = { remoteList -> libraryVm.enqueueDownload(remoteList) },
+                                    onMoveTrack = { trackPath, up ->
+                                        libraryVm.moveTrackInLocalPlaylist(currentPl.id, trackPath, up)
+                                    },
+                                    onTrackMenu = { track ->
+                                        trackMenuCtx = TrackMenuContext(track = track, localPlaylistId = currentPl.id)
+                                    },
+                                    onBatchAddToPlaylist = { list -> pendingAddTracks = list },
+                                    onBatchDownload = { list -> libraryVm.enqueueDownload(list) },
+                                    onBatchRemoveFromPlaylist = { items ->
+                                        libraryVm.removeTracksFromLocalPlaylist(currentPl.id, items.map { it.track.path })
+                                    },
+                                    bottomPadding = bottomClearance,
+                                )
+                            } else {
+                                LaunchedEffect(Unit) { openLocalPlaylistId = null }
+                            }
+                        }
+
+                        // 全局搜索浮层（轻盈上浮淡入，关闭平滑退场）
+                        androidx.compose.animation.AnimatedVisibility(
+                            visible = showGlobalSearch,
+                            enter = slideInVertically(tween(240, easing = SonifyMotion.DecelEasing)) { it / 10 } +
+                                fadeIn(tween(200, easing = SonifyMotion.DecelEasing)),
+                            exit = slideOutVertically(tween(180, easing = SonifyMotion.DecelEasing)) { it / 10 } +
+                                fadeOut(tween(150)),
+                        ) {
+                            GlobalSearchScreen(
+                                tracks = tracks,
+                                playlists = localPlaylists,
+                                activeSubsonicServer = activeSubsonicServer,
+                                searchHistory = settings.searchHistory,
+                                currentTrackPath = playback.currentTrack?.path,
+                                isPlaying = playback.isPlaying,
+                                onBack = { showGlobalSearch = false },
+                                onAddSearchHistory = { q ->
+                                    scope.launch { app.prefs.addSearchHistory(q) }
+                                    app.analytics.track("global_search", mapOf("has_remote" to (activeSubsonicServer != null)))
+                                },
+                                onRemoveSearchHistory = { q -> scope.launch { app.prefs.removeSearchHistory(q) } },
+                                onClearSearchHistory = { scope.launch { app.prefs.clearSearchHistory() } },
+                                onSearchRemote = { srvId, q ->
+                                    runCatching {
+                                        val creds = app.subsonicRepo.getCredentials(srvId) ?: return@runCatching null
+                                        val res = app.subsonicRepo.client.search3(creds, q)
+                                        app.subsonicRepo.cacheSongs(srvId, res.songs)
+                                        res
+                                    }.getOrNull()
+                                },
+                                onPlayTracks = { list, idx, ctxLabel -> vm.playTracks(list, idx, ctxLabel) },
+                                onPlayLyricHit = { track, timeMs ->
+                                    vm.playTracks(listOf(track), 0, context.getString(R.string.search_lyrics_queue_label))
+                                    if (timeMs > 0L) vm.seekTo(timeMs)
+                                },
+                                onOpenLocalPlaylist = { summary ->
+                                    showGlobalSearch = false
+                                    scope.launch { app.prefs.setLastLibrarySource(SubsonicRepository.LOCAL_SOURCE_KEY) }
+                                    openLocalPlaylistId = summary.playlist.id
+                                },
+                                onOpenRemoteAlbum = { album ->
+                                    showGlobalSearch = false
+                                    activeSubsonicServer?.let { srv ->
+                                        openLocalPlaylistId = null
+                                        subsonicVm.switchActiveServer(srv)
+                                        subsonicVm.openAlbum(album)
+                                    }
+                                },
+                                onTrackMenu = { track ->
+                                    trackMenuCtx = TrackMenuContext(track = track)
+                                },
+                                bottomPadding = bottomClearance,
+                            )
+                        }
                     }
                 }
 
@@ -764,6 +883,7 @@ private fun HiFiRootScreen(
                     bottomPadding = bottomClearance,
                 )
             }
+            }
         }
 
         // 底部悬浮 MiniPlayer + Spotify 风格半透明渐变 3-Tab 导航栏
@@ -780,18 +900,43 @@ private fun HiFiRootScreen(
                 )
                 .then(bottomSafeModifier)
         ) {
-            if (hasMiniPlayer) {
-                MiniPlayerBar(
-                    playback = playback,
-                    usbState = usbState,
-                    activeRoute = activeRoute,
-                    ambientEnabled = settings.ambientBackground,
-                    onOpenNowPlaying = { showNowPlaying = true },
-                    onOpenOutputSheet = { showOutputSheet = true },
-                    onTogglePlayPause = vm::togglePlayPause,
-                    onSkipNext = vm::skipNext,
-                    onSkipPrev = vm::skipPrevious,
-                )
+            val dockScaleAnim = remember { Animatable(1f) }
+            val dockOffsetYAnim = remember { Animatable(0f) }
+            val dockLiftPx = with(LocalDensity.current) { 10.dp.toPx() }
+            LaunchedEffect(miniPlayerDockPulseKey) {
+                if (miniPlayerDockPulseKey > 0) {
+                    dockScaleAnim.snapTo(0.96f)
+                    dockOffsetYAnim.snapTo(dockLiftPx)
+                    launch { dockScaleAnim.animateTo(1f, SonifyMotion.snappySpring()) }
+                    launch { dockOffsetYAnim.animateTo(0f, SonifyMotion.snappySpring()) }
+                }
+            }
+            AnimatedVisibility(
+                visible = hasMiniPlayer,
+                enter = slideInVertically(tween(240, easing = SonifyMotion.DecelEasing)) { it } +
+                    fadeIn(tween(200, easing = SonifyMotion.DecelEasing)),
+                exit = slideOutVertically(tween(180, easing = SonifyMotion.DecelEasing)) { it } +
+                    fadeOut(tween(150)),
+            ) {
+                Box(
+                    modifier = Modifier.graphicsLayer {
+                        scaleX = dockScaleAnim.value
+                        scaleY = dockScaleAnim.value
+                        translationY = dockOffsetYAnim.value
+                    }
+                ) {
+                    MiniPlayerBar(
+                        playback = playback,
+                        usbState = usbState,
+                        activeRoute = activeRoute,
+                        ambientEnabled = settings.ambientBackground,
+                        onOpenNowPlaying = { showNowPlaying = true },
+                        onOpenOutputSheet = { showOutputSheet = true },
+                        onTogglePlayPause = vm::togglePlayPause,
+                        onSkipNext = vm::skipNext,
+                        onSkipPrev = vm::skipPrevious,
+                    )
+                }
             }
 
             Row(
@@ -804,10 +949,25 @@ private fun HiFiRootScreen(
             ) {
                 MainTab.entries.forEach { tab ->
                     val selected = tab == currentTab
-                    val tint = if (selected) colors.textPrimary else colors.textMuted
+                    val tint by animateColorAsState(
+                        targetValue = if (selected) colors.textPrimary else colors.textMuted,
+                        animationSpec = tween(200, easing = SonifyMotion.DecelEasing),
+                        label = "tab_tint",
+                    )
+                    val iconScale by animateFloatAsState(
+                        targetValue = if (selected) 1.08f else 1.0f,
+                        animationSpec = SonifyMotion.snappySpring(),
+                        label = "tab_icon_scale",
+                    )
+                    val iconLift by animateDpAsState(
+                        targetValue = if (selected) (-1.5).dp else 0.dp,
+                        animationSpec = SonifyMotion.snappySpring(),
+                        label = "tab_icon_lift",
+                    )
                     Column(
                         modifier = Modifier
                             .weight(1f)
+                            .pressScale(0.92f)
                             .clickable {
                                 if (tab != MainTab.LIBRARY) showGlobalSearch = false
                                 currentTab = tab
@@ -816,7 +976,13 @@ private fun HiFiRootScreen(
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
                         val tabLabel = stringResource(tab.labelRes)
-                        Box {
+                        Box(
+                            modifier = Modifier.graphicsLayer {
+                                scaleX = iconScale
+                                scaleY = iconScale
+                                translationY = iconLift.toPx()
+                            }
+                        ) {
                             Icon(
                                 imageVector = tab.icon,
                                 contentDescription = tabLabel,
@@ -852,14 +1018,25 @@ private fun HiFiRootScreen(
                 }
             }
         }
+        }
 
-        // 全屏黑胶播放页
+        // 全屏黑胶播放页（支持展开/左上角收起/下拉跟手回落至 MiniPlayer 的卡片缩放过渡）
         AnimatedVisibility(
             visible = showNowPlaying && playback.currentTrack != null,
-            enter = slideInVertically(initialOffsetY = { it }),
-            exit = slideOutVertically(targetOffsetY = { it }),
+            enter = sonifyPlayerEnterTransition(),
+            exit = sonifyPlayerExitTransition(),
         ) {
             val curPath = playback.currentTrack?.path
+            val sheetTopCorner by animateDpAsState(
+                targetValue = if (!showNowPlaying || playerCollapseDragFraction > 0.02f) 26.dp else 0.dp,
+                animationSpec = tween(200, easing = SonifyMotion.DecelEasing),
+                label = "player_sheet_top_corner",
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clip(RoundedCornerShape(topStart = sheetTopCorner, topEnd = sheetTopCorner))
+            ) {
             NowPlayingScreen(
                 playback = playback,
                 settings = settings,
@@ -918,17 +1095,18 @@ private fun HiFiRootScreen(
                     vm.clearLyricsOverride(track) { msg -> libraryVm.showToast(msg) }
                 },
                 isLandscape = isLandscapeOrientation,
+                pendingLandscapeTarget = pendingLandscapeTarget,
+                onCollapseDragFraction = { frac -> playerCollapseDragFraction = frac },
                 onToggleLandscape = { enter ->
-                    context.findActivity()?.requestedOrientation = if (enter) {
-                        ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-                    } else {
-                        ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                    if (enter != isLandscapeOrientation && pendingLandscapeTarget != enter) {
+                        pendingLandscapeTarget = enter
                     }
                 },
                 onToggleKeepScreenOn = { keep ->
                     scope.launch { app.prefs.setImmersiveKeepScreenOn(keep) }
                 },
             )
+            }
         }
 
         // 顶层全局护耳音量悬浮 HUD
@@ -1324,6 +1502,7 @@ private fun HiFiRootScreen(
                 }
             },
         )
+    }
     }
 }
 

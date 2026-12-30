@@ -3,6 +3,8 @@ package com.sonify.player.ui.components
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -87,6 +89,8 @@ import com.sonify.player.subsonic.SubsonicPlaylist
 import com.sonify.player.subsonic.SubsonicUri
 import com.sonify.player.ui.screens.CoverSquare
 import com.sonify.player.ui.theme.LocalHiFiColors
+import com.sonify.player.ui.theme.sonifyBottomSheetWindowInsets
+import com.sonify.player.ui.theme.sonifyNavBarPadding
 
 /**
  * 新建 / 编辑歌单弹窗：
@@ -350,12 +354,14 @@ fun AddToPlaylistSheet(
         sheetState = sheetState,
         containerColor = colors.surface1,
         contentColor = colors.textPrimary,
+        contentWindowInsets = { sonifyBottomSheetWindowInsets() },
     ) {
         BindDialogVolumeControl()
+        SonifySheetContainer {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .navigationBarsPadding()
+                .sonifyNavBarPadding(hiddenBottomDp = 0.dp)
                 .padding(bottom = 20.dp)
         ) {
             Row(
@@ -397,6 +403,7 @@ fun AddToPlaylistSheet(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .pressScale(0.98f)
                     .clickable {
                         onDismiss()
                         onCreateNewAndAdd()
@@ -443,6 +450,7 @@ fun AddToPlaylistSheet(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .pressScale(0.98f)
                                 .clickable {
                                     onPickLocalPlaylist(summary)
                                     onDismiss()
@@ -490,6 +498,7 @@ fun AddToPlaylistSheet(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .pressScale(0.98f)
                                 .clickable {
                                     onPickRemotePlaylist(remoteServer, rpl)
                                     onDismiss()
@@ -532,6 +541,7 @@ fun AddToPlaylistSheet(
                 }
             }
         }
+        }
     }
 }
 
@@ -554,12 +564,14 @@ fun TrackSortSheet(
         sheetState = sheetState,
         containerColor = colors.surface1,
         contentColor = colors.textPrimary,
+        contentWindowInsets = { sonifyBottomSheetWindowInsets() },
     ) {
         BindDialogVolumeControl()
+        SonifySheetContainer {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .navigationBarsPadding()
+                .sonifyNavBarPadding(hiddenBottomDp = 0.dp)
                 .padding(bottom = 20.dp)
         ) {
             Text(
@@ -571,9 +583,15 @@ fun TrackSortSheet(
             )
             fields.forEach { field ->
                 val isSelected = field == selectedField
+                val labelColor by animateColorAsState(
+                    targetValue = if (isSelected) colors.accent else colors.textPrimary,
+                    animationSpec = tween(180, easing = SonifyMotion.DecelEasing),
+                    label = "sort_label_color",
+                )
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .pressScale(0.98f)
                         .clickable {
                             val nextAsc = if (isSelected) !ascending else field.defaultAscending
                             onSelect(field, nextAsc)
@@ -586,7 +604,7 @@ fun TrackSortSheet(
                         text = stringResource(field.labelRes),
                         fontSize = 15.sp,
                         fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
-                        color = if (isSelected) colors.accent else colors.textPrimary,
+                        color = labelColor,
                         modifier = Modifier.weight(1f),
                     )
                     if (isSelected) {
@@ -607,6 +625,7 @@ fun TrackSortSheet(
                     }
                 }
             }
+        }
         }
     }
 }
@@ -635,12 +654,14 @@ fun TrackActionSheet(
         sheetState = sheetState,
         containerColor = colors.surface1,
         contentColor = colors.textPrimary,
+        contentWindowInsets = { sonifyBottomSheetWindowInsets() },
     ) {
         BindDialogVolumeControl()
+        SonifySheetContainer {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .navigationBarsPadding()
+                .sonifyNavBarPadding(hiddenBottomDp = 0.dp)
                 .padding(bottom = 20.dp)
         ) {
             Row(
@@ -685,12 +706,29 @@ fun TrackActionSheet(
                 tint = colors.accent,
                 onClick = { onDismiss(); onAddToPlaylist() },
             )
-            ActionMenuRow(
-                icon = if (track.isFavorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-                label = stringResource(if (track.isFavorite) R.string.player_unfavorite else R.string.player_favorite_song),
-                tint = if (track.isFavorite) colors.accent else colors.textPrimary,
-                onClick = { onDismiss(); onToggleFavorite() },
-            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .pressScale(0.98f)
+                    .clickable { onDismiss(); onToggleFavorite() }
+                    .padding(horizontal = 20.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                AnimatedFavoriteIcon(
+                    isFavorite = track.isFavorite,
+                    activeTint = colors.accent,
+                    inactiveTint = colors.textPrimary,
+                    size = 21.dp,
+                    contentDescription = null,
+                    modifier = Modifier.size(24.dp),
+                )
+                Spacer(Modifier.width(12.dp))
+                Text(
+                    text = stringResource(if (track.isFavorite) R.string.player_unfavorite else R.string.player_favorite_song),
+                    fontSize = 15.sp,
+                    color = if (track.isFavorite) colors.accent else colors.textPrimary,
+                )
+            }
             if (isRemote && !isDownloaded && onDownload != null) {
                 ActionMenuRow(
                     icon = Icons.Rounded.Download,
@@ -716,6 +754,7 @@ fun TrackActionSheet(
                 )
             }
         }
+        }
     }
 }
 
@@ -729,6 +768,7 @@ private fun ActionMenuRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .pressScale(0.98f)
             .clickable { onClick() }
             .padding(horizontal = 20.dp, vertical = 13.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -860,6 +900,7 @@ private fun BatchActionButton(
     }
     Row(
         modifier = modifier
+            .pressScale(0.94f, enabled = enabled)
             .clip(RoundedCornerShape(10.dp))
             .background(bg)
             .clickable(enabled = enabled) { onClick() }
@@ -909,12 +950,14 @@ fun AddTracksPickerSheet(
         sheetState = sheetState,
         containerColor = colors.surface1,
         contentColor = colors.textPrimary,
+        contentWindowInsets = { sonifyBottomSheetWindowInsets() },
     ) {
         BindDialogVolumeControl()
+        SonifySheetContainer {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .navigationBarsPadding()
+                .sonifyNavBarPadding(hiddenBottomDp = 0.dp)
                 .padding(horizontal = 16.dp)
                 .padding(bottom = 18.dp),
         ) {
@@ -1044,6 +1087,7 @@ fun AddTracksPickerSheet(
                 )
             }
         }
+        }
     }
 }
 
@@ -1080,12 +1124,14 @@ fun DownloadQueueSheet(
         sheetState = sheetState,
         containerColor = colors.surface1,
         contentColor = colors.textPrimary,
+        contentWindowInsets = { sonifyBottomSheetWindowInsets() },
     ) {
         BindDialogVolumeControl()
+        SonifySheetContainer {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .navigationBarsPadding()
+                .sonifyNavBarPadding(hiddenBottomDp = 0.dp)
                 .padding(horizontal = 20.dp)
                 .padding(bottom = 22.dp),
         ) {
@@ -1228,6 +1274,7 @@ fun DownloadQueueSheet(
                     )
                 }
             }
+        }
         }
     }
 

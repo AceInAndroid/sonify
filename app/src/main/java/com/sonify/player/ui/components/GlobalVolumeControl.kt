@@ -37,6 +37,10 @@ import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.window.PopupProperties
 import com.sonify.player.HiFiApp
+import com.sonify.player.i18n.findActivity
+import com.sonify.player.ui.theme.LocalSystemBarsSpec
+import com.sonify.player.ui.theme.SystemBarsController
+import com.sonify.player.ui.theme.SystemBarsSpec
 import com.sonify.player.usb.VolumeHudState
 import kotlinx.coroutines.delay
 import java.util.concurrent.atomic.AtomicLong
@@ -151,10 +155,16 @@ object DialogVolumeHostRegistry {
 private class VolumeInterceptingWindowCallback(
     private val delegate: Window.Callback,
     private val onKeyEvent: (KeyEvent) -> Boolean,
+    private val onWindowFocus: (Boolean) -> Unit = {},
 ) : Window.Callback by delegate {
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         if (onKeyEvent(event)) return true
         return delegate.dispatchKeyEvent(event)
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        delegate.onWindowFocusChanged(hasFocus)
+        onWindowFocus(hasFocus)
     }
 }
 
@@ -174,20 +184,46 @@ fun BindDialogVolumeControl() {
     val context = LocalContext.current
     val app = remember(context) { HiFiApp.from(context) }
     val view = LocalView.current
+    val barsSpec = LocalSystemBarsSpec.current
+    val dialogBarsSpec = remember(barsSpec) { barsSpec.copy(keepScreenOn = false) }
 
-    DisposableEffect(view) {
+    LaunchedEffect(view, dialogBarsSpec) {
+        view.findDialogWindow()?.let { dialogWin ->
+            SystemBarsController.enableEdgeToEdge(dialogWin)
+            SystemBarsController.apply(dialogWin, dialogBarsSpec)
+        }
+    }
+
+    DisposableEffect(view, dialogBarsSpec) {
         val window = view.findDialogWindow()
         val original = window?.callback
-        val wrapper = if (window != null && original != null && original !is VolumeInterceptingWindowCallback) {
-            VolumeInterceptingWindowCallback(original) { event ->
-                AppVolumeKeyHandler.handleKeyEvent(app, event)
-            }.also { window.callback = it }
+        val wrapper = if (window != null && original != null) {
+            if (original is VolumeInterceptingWindowCallback) {
+                original
+            } else {
+                VolumeInterceptingWindowCallback(
+                    delegate = original,
+                    onKeyEvent = { event -> AppVolumeKeyHandler.handleKeyEvent(app, event) },
+                    onWindowFocus = { hasFocus ->
+                        if (hasFocus) {
+                            SystemBarsController.apply(window, dialogBarsSpec)
+                        }
+                    },
+                ).also { window.callback = it }
+            }
         } else {
             null
+        }
+        if (window != null) {
+            SystemBarsController.enableEdgeToEdge(window)
+            SystemBarsController.apply(window, dialogBarsSpec)
         }
         onDispose {
             if (window != null && wrapper != null && window.callback === wrapper) {
                 window.callback = original
+            }
+            context.findActivity()?.window?.let { hostWindow ->
+                SystemBarsController.apply(hostWindow, barsSpec)
             }
         }
     }

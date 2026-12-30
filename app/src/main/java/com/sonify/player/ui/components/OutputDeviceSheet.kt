@@ -1,6 +1,8 @@
 package com.sonify.player.ui.components
 
 import android.hardware.usb.UsbDevice
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -29,6 +31,7 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -51,6 +54,7 @@ import com.sonify.player.data.AppSettings
 import com.sonify.player.data.TrackEntity
 import com.sonify.player.ui.components.BindDialogVolumeControl
 import com.sonify.player.ui.theme.LocalHiFiColors
+import com.sonify.player.ui.theme.sonifyBottomSheetWindowInsets
 import com.sonify.player.usb.UsbConnectionState
 
 /**
@@ -83,8 +87,10 @@ fun OutputDeviceSheet(
         containerColor = colors.surface1,
         contentColor = colors.textPrimary,
         shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
+        contentWindowInsets = { sonifyBottomSheetWindowInsets() },
     ) {
         BindDialogVolumeControl()
+        SonifySheetContainer {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -210,6 +216,7 @@ fun OutputDeviceSheet(
                 highlightColor = colors.accent,
                 onClick = onSwitchToSystem,
             )
+        }
         }
     }
 }
@@ -380,16 +387,23 @@ private fun DeviceOptionRow(
     onClick: () -> Unit,
 ) {
     val colors = LocalHiFiColors.current
+    val bgColor by animateColorAsState(
+        targetValue = if (selected) highlightColor.copy(alpha = 0.12f) else colors.surface2,
+        animationSpec = tween(200, easing = SonifyMotion.DecelEasing),
+        label = "dev_opt_bg",
+    )
+    val borderColor by animateColorAsState(
+        targetValue = if (selected) highlightColor.copy(alpha = 0.55f) else colors.hairline,
+        animationSpec = tween(200, easing = SonifyMotion.DecelEasing),
+        label = "dev_opt_border",
+    )
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .pressScale(0.97f)
             .clip(RoundedCornerShape(12.dp))
-            .background(if (selected) highlightColor.copy(alpha = 0.12f) else colors.surface2)
-            .border(
-                1.dp,
-                if (selected) highlightColor.copy(alpha = 0.55f) else colors.hairline,
-                RoundedCornerShape(12.dp),
-            )
+            .background(bgColor)
+            .border(1.dp, borderColor, RoundedCornerShape(12.dp))
             .clickable { onClick() }
             .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,

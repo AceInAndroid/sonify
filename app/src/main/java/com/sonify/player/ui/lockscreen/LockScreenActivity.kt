@@ -52,6 +52,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -91,6 +92,7 @@ import com.sonify.player.ui.theme.AmbientColorExtractor
 import com.sonify.player.ui.theme.HiFiPlayerTheme
 import com.sonify.player.ui.theme.ImmersiveBarRule
 import com.sonify.player.ui.theme.LocalHiFiColors
+import com.sonify.player.ui.theme.LocalSystemBarsSpec
 import com.sonify.player.ui.theme.SystemBarsController
 import com.sonify.player.ui.theme.SystemBarsSpec
 import com.sonify.player.ui.theme.formatDuration
@@ -159,6 +161,7 @@ class LockScreenActivity : ComponentActivity() {
             }
 
             ProvideAppLanguage(settings.appLanguage) {
+                CompositionLocalProvider(LocalSystemBarsSpec provides barsSpec) {
                 HiFiPlayerTheme(
                     canvasStyle = settings.darkCanvasStyle,
                     accentStyle = settings.accentStyle,
@@ -175,6 +178,7 @@ class LockScreenActivity : ComponentActivity() {
                             onUnlockAndOpenApp = ::unlockAndOpenSonify,
                         )
                     }
+                }
                 }
             }
         }

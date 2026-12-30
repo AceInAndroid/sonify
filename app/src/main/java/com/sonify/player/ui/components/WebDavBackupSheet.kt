@@ -1,5 +1,7 @@
 package com.sonify.player.ui.components
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -69,6 +71,7 @@ import com.sonify.player.backup.WebDavConfig
 import com.sonify.player.backup.WebDavPreset
 import com.sonify.player.backup.WebDavUiState
 import com.sonify.player.ui.theme.LocalHiFiColors
+import com.sonify.player.ui.theme.sonifyBottomSheetWindowInsets
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -141,8 +144,10 @@ fun WebDavBackupSheet(
         containerColor = colors.surface1,
         contentColor = colors.textPrimary,
         shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
+        contentWindowInsets = { sonifyBottomSheetWindowInsets() },
     ) {
         BindDialogVolumeControl()
+        SonifySheetContainer {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -184,14 +189,25 @@ fun WebDavBackupSheet(
             ) {
                 WebDavPreset.entries.forEach { preset ->
                     val isMatched = serverUrl.startsWith(preset.defaultUrl.take(20), ignoreCase = true)
+                    val presetBg by animateColorAsState(
+                        targetValue = if (isMatched) colors.accent.copy(alpha = 0.16f) else colors.surface2,
+                        animationSpec = tween(180, easing = SonifyMotion.DecelEasing),
+                        label = "webdav_preset_bg",
+                    )
+                    val presetBorder by animateColorAsState(
+                        targetValue = if (isMatched) colors.accent else colors.hairline,
+                        animationSpec = tween(180, easing = SonifyMotion.DecelEasing),
+                        label = "webdav_preset_border",
+                    )
                     Box(
                         modifier = Modifier
                             .weight(1f)
+                            .pressScale(0.95f)
                             .clip(RoundedCornerShape(999.dp))
-                            .background(if (isMatched) colors.accent.copy(alpha = 0.16f) else colors.surface2)
+                            .background(presetBg)
                             .border(
                                 1.dp,
-                                if (isMatched) colors.accent else colors.hairline,
+                                presetBorder,
                                 RoundedCornerShape(999.dp),
                             )
                             .clickable {
@@ -513,6 +529,7 @@ fun WebDavBackupSheet(
                     }
                 }
             }
+        }
         }
     }
 

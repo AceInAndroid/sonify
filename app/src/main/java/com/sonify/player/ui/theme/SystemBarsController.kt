@@ -4,6 +4,16 @@ import android.graphics.Color
 import android.os.Build
 import android.view.Window
 import android.view.WindowManager
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.BottomSheetDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -15,6 +25,19 @@ data class SystemBarsSpec(
     val hideNavBar: Boolean = false,
     val keepScreenOn: Boolean = false,
 )
+
+val LocalSystemBarsSpec = staticCompositionLocalOf { SystemBarsSpec() }
+
+@Composable
+fun Modifier.sonifyNavBarPadding(hiddenBottomDp: Dp = 8.dp): Modifier =
+    if (LocalSystemBarsSpec.current.hideNavBar) this.padding(bottom = hiddenBottomDp)
+    else this.navigationBarsPadding()
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun sonifyBottomSheetWindowInsets(): WindowInsets =
+    if (LocalSystemBarsSpec.current.hideNavBar) WindowInsets(0, 0, 0, 0)
+    else BottomSheetDefaults.windowInsets
 
 /**
  * 纯函数沉浸音乐模式规则引擎（无 Android 依赖，100% JVM 单元测试覆盖）。
@@ -112,6 +135,26 @@ object SystemBarsController {
             window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         } else {
             window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+
+        // API 24–29 兜底：确保 Dialog/SubWindow 在边缘穿透下也不回弹显示系统导航栏
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+            @Suppress("DEPRECATION")
+            var flags = android.view.View.SYSTEM_UI_FLAG_LAYOUT_STABLE or
+                android.view.View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION or
+                android.view.View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+            if (spec.hideNavBar) {
+                flags = flags or
+                    android.view.View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
+                    android.view.View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+            }
+            if (spec.hideStatusBar) {
+                flags = flags or
+                    android.view.View.SYSTEM_UI_FLAG_FULLSCREEN or
+                    android.view.View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+            }
+            @Suppress("DEPRECATION")
+            window.decorView.systemUiVisibility = flags
         }
     }
 }

@@ -1,6 +1,13 @@
 package com.sonify.player.ui.screens
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -76,7 +83,10 @@ import com.sonify.player.subsonic.SubsonicUri
 import com.sonify.player.ui.components.BatchSelectionBar
 import com.sonify.player.ui.components.BindDialogVolumeControl
 import com.sonify.player.ui.components.PlaylistCoverArt
+import com.sonify.player.ui.components.PlayingEqualizerIndicator
+import com.sonify.player.ui.components.SonifyMotion
 import com.sonify.player.ui.components.TrackSortSheet
+import com.sonify.player.ui.components.pressScale
 import com.sonify.player.ui.theme.AmbientColorExtractor
 import com.sonify.player.ui.theme.LocalHiFiColors
 import com.sonify.player.ui.theme.formatDuration
@@ -101,6 +111,7 @@ fun PlaylistDetailScreen(
     isLoading: Boolean = false,
     error: String? = null,
     currentTrackPath: String?,
+    isPlaying: Boolean = false,
     downloadsByPath: Map<String, DownloadedTrackEntity>,
     onBack: () -> Unit,
     onRetry: (() -> Unit)? = null,
@@ -139,10 +150,15 @@ fun PlaylistDetailScreen(
     val allRemoteDownloaded = remoteTracks.isNotEmpty() && downloadedRemoteCount >= remoteTracks.size
 
     val headerCoverForAmbient = customCoverPath ?: autoCovers.firstOrNull()
-    var ambientColor by remember(headerCoverForAmbient) { mutableStateOf(AmbientColorExtractor.DefaultAmbient) }
+    var ambientColorTarget by remember(headerCoverForAmbient) { mutableStateOf(AmbientColorExtractor.DefaultAmbient) }
     LaunchedEffect(headerCoverForAmbient) {
-        ambientColor = AmbientColorExtractor.extract(headerCoverForAmbient)
+        ambientColorTarget = AmbientColorExtractor.extract(headerCoverForAmbient)
     }
+    val ambientColor by animateColorAsState(
+        targetValue = ambientColorTarget,
+        animationSpec = tween(450, easing = SonifyMotion.DecelEasing),
+        label = "pl_ambient",
+    )
 
     BackHandler(enabled = selectionMode || reorderMode) {
         if (selectionMode) {
@@ -410,7 +426,9 @@ fun PlaylistDetailScreen(
                             IconButton(
                                 enabled = sortedTracks.isNotEmpty(),
                                 onClick = { onShufflePlay(sortedTracks, title) },
-                                modifier = Modifier.size(40.dp),
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .pressScale(0.90f, enabled = sortedTracks.isNotEmpty()),
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.Shuffle,
@@ -426,6 +444,7 @@ fun PlaylistDetailScreen(
                             Box(
                                 modifier = Modifier
                                     .size(46.dp)
+                                    .pressScale(0.90f, enabled = sortedTracks.isNotEmpty())
                                     .clip(CircleShape)
                                     .background(if (sortedTracks.isNotEmpty()) colors.accent else colors.surface3)
                                     .clickable(enabled = sortedTracks.isNotEmpty()) {
@@ -484,41 +503,51 @@ fun PlaylistDetailScreen(
                         val isCurrent = currentTrackPath == track.path
                         val isDownloaded = downloadsByPath.containsKey(track.path)
 
-                        PlaylistTrackRow(
-                            track = track,
-                            isCurrent = isCurrent,
-                            isDownloaded = isDownloaded,
-                            selectionMode = selectionMode,
-                            isSelected = isSelected,
-                            reorderMode = reorderMode,
-                            canMoveUp = idx > 0,
-                            canMoveDown = idx < sortedItems.lastIndex,
-                            onClick = {
-                                if (selectionMode) {
-                                    if (isSelected) selectedKeys.remove(itemKey) else selectedKeys.add(itemKey)
-                                } else if (!reorderMode) {
-                                    onPlayTracks(sortedTracks, idx, title)
-                                }
-                            },
-                            onLongClick = {
-                                if (!selectionMode) {
-                                    reorderMode = false
-                                    selectionMode = true
-                                    selectedKeys.clear()
-                                    selectedKeys.add(itemKey)
-                                }
-                            },
-                            onMoreClick = { onTrackMenu(track) },
-                            onMoveUp = { onMoveTrack?.invoke(track.path, true) },
-                            onMoveDown = { onMoveTrack?.invoke(track.path, false) },
-                        )
+                        Box(modifier = Modifier.animateItem()) {
+                            PlaylistTrackRow(
+                                track = track,
+                                isCurrent = isCurrent,
+                                isPlaying = isPlaying && isCurrent,
+                                isDownloaded = isDownloaded,
+                                selectionMode = selectionMode,
+                                isSelected = isSelected,
+                                reorderMode = reorderMode,
+                                canMoveUp = idx > 0,
+                                canMoveDown = idx < sortedItems.lastIndex,
+                                onClick = {
+                                    if (selectionMode) {
+                                        if (isSelected) selectedKeys.remove(itemKey) else selectedKeys.add(itemKey)
+                                    } else if (!reorderMode) {
+                                        onPlayTracks(sortedTracks, idx, title)
+                                    }
+                                },
+                                onLongClick = {
+                                    if (!selectionMode) {
+                                        reorderMode = false
+                                        selectionMode = true
+                                        selectedKeys.clear()
+                                        selectedKeys.add(itemKey)
+                                    }
+                                },
+                                onMoreClick = { onTrackMenu(track) },
+                                onMoveUp = { onMoveTrack?.invoke(track.path, true) },
+                                onMoveDown = { onMoveTrack?.invoke(track.path, false) },
+                            )
+                        }
                     }
                 }
             }
         }
 
         // 多选模式底部悬浮批量操作条
-        if (selectionMode) {
+        AnimatedVisibility(
+            visible = selectionMode,
+            enter = slideInVertically(tween(220, easing = SonifyMotion.DecelEasing)) { it } + fadeIn(tween(180)),
+            exit = slideOutVertically(tween(180, easing = SonifyMotion.DecelEasing)) { it } + fadeOut(tween(140)),
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(bottom = bottomPadding + 6.dp),
+        ) {
             val selectedItems = sortedItems.filter { "${it.position}_${it.track.path}" in selectedKeys }
             val selectedTracks = selectedItems.map { it.track }
             BatchSelectionBar(
@@ -553,9 +582,6 @@ fun PlaylistDetailScreen(
                     selectionMode = false
                     selectedKeys.clear()
                 },
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .padding(bottom = bottomPadding + 6.dp),
             )
         }
     }
@@ -615,6 +641,7 @@ fun PlaylistDetailScreen(
 private fun PlaylistTrackRow(
     track: TrackEntity,
     isCurrent: Boolean,
+    isPlaying: Boolean,
     isDownloaded: Boolean,
     selectionMode: Boolean,
     isSelected: Boolean,
@@ -628,10 +655,25 @@ private fun PlaylistTrackRow(
     onMoveDown: () -> Unit,
 ) {
     val colors = LocalHiFiColors.current
+    val rowBg by animateColorAsState(
+        targetValue = when {
+            isSelected -> colors.accent.copy(alpha = 0.14f)
+            isCurrent -> colors.accent.copy(alpha = 0.06f)
+            else -> Color.Transparent
+        },
+        animationSpec = tween(220, easing = SonifyMotion.DecelEasing),
+        label = "pl_row_bg",
+    )
+    val titleColor by animateColorAsState(
+        targetValue = if (isCurrent) colors.accent else colors.textPrimary,
+        animationSpec = tween(220, easing = SonifyMotion.DecelEasing),
+        label = "pl_title_color",
+    )
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .background(if (isSelected) colors.accent.copy(alpha = 0.12f) else Color.Transparent)
+            .pressScale(0.985f)
+            .background(rowBg)
             .combinedClickable(
                 onClick = onClick,
                 onLongClick = onLongClick,
@@ -656,14 +698,25 @@ private fun PlaylistTrackRow(
         )
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
-            Text(
-                text = track.title,
-                fontSize = 14.sp,
-                fontWeight = if (isCurrent) FontWeight.SemiBold else FontWeight.Medium,
-                color = if (isCurrent) colors.accent else colors.textPrimary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (isCurrent) {
+                    PlayingEqualizerIndicator(
+                        isPlaying = isPlaying,
+                        color = colors.accent,
+                        modifier = Modifier
+                            .padding(end = 6.dp)
+                            .size(12.dp),
+                    )
+                }
+                Text(
+                    text = track.title,
+                    fontSize = 14.sp,
+                    fontWeight = if (isCurrent) FontWeight.SemiBold else FontWeight.Medium,
+                    color = titleColor,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
             Spacer(Modifier.height(2.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (isDownloaded) {

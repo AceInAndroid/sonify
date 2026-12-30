@@ -4,6 +4,8 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import androidx.annotation.StringRes
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -70,6 +72,8 @@ import com.google.zxing.qrcode.QRCodeWriter
 import com.sonify.player.R
 import com.sonify.player.data.WifiUploadHistoryEntity
 import com.sonify.player.ui.theme.LocalHiFiColors
+import com.sonify.player.ui.theme.sonifyBottomSheetWindowInsets
+import com.sonify.player.ui.theme.sonifyNavBarPadding
 import com.sonify.player.wifi.WifiTransferState
 import java.io.File
 import java.text.SimpleDateFormat
@@ -129,12 +133,14 @@ fun WifiTransferSheet(
         sheetState = sheetState,
         containerColor = colors.surface1,
         contentColor = colors.textPrimary,
+        contentWindowInsets = { sonifyBottomSheetWindowInsets() },
     ) {
         BindDialogVolumeControl()
+        SonifySheetContainer {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .navigationBarsPadding()
+                .sonifyNavBarPadding(hiddenBottomDp = 0.dp)
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp)
                 .padding(bottom = 26.dp),
@@ -396,10 +402,21 @@ fun WifiTransferSheet(
             ) {
                 HistoryStatusFilter.entries.forEach { item ->
                     val selected = item == filter
+                    val chipBg by animateColorAsState(
+                        targetValue = if (selected) colors.accent else colors.surface2,
+                        animationSpec = tween(180, easing = SonifyMotion.DecelEasing),
+                        label = "wifi_chip_bg",
+                    )
+                    val chipFg by animateColorAsState(
+                        targetValue = if (selected) colors.onAccent else colors.textSecondary,
+                        animationSpec = tween(180, easing = SonifyMotion.DecelEasing),
+                        label = "wifi_chip_fg",
+                    )
                     Box(
                         modifier = Modifier
+                            .pressScale(0.94f)
                             .clip(RoundedCornerShape(999.dp))
-                            .background(if (selected) colors.accent else colors.surface2)
+                            .background(chipBg)
                             .clickable { filter = item }
                             .padding(horizontal = 12.dp, vertical = 5.dp),
                     ) {
@@ -407,7 +424,7 @@ fun WifiTransferSheet(
                             text = stringResource(item.labelRes),
                             fontSize = 12.sp,
                             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                            color = if (selected) colors.onAccent else colors.textSecondary,
+                            color = chipFg,
                         )
                     }
                 }
@@ -443,6 +460,7 @@ fun WifiTransferSheet(
                     }
                 }
             }
+        }
         }
     }
 

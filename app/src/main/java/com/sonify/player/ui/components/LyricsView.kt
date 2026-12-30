@@ -6,6 +6,7 @@ import android.os.SystemClock
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
@@ -109,6 +110,8 @@ import com.sonify.player.ui.screens.CoverSquare
 import com.sonify.player.ui.theme.AmbientPalette
 import com.sonify.player.ui.theme.LocalHiFiColors
 import com.sonify.player.ui.theme.formatDuration
+import com.sonify.player.ui.theme.sonifyBottomSheetWindowInsets
+import com.sonify.player.ui.theme.sonifyNavBarPadding
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -672,7 +675,11 @@ fun LyricsOverlayView(
             }
 
             // 内联展开：时间偏移微调条
-            AnimatedVisibility(visible = showOffsetPanel && !controlsHidden && doc != null && doc.isSynced) {
+            AnimatedVisibility(
+                visible = showOffsetPanel && !controlsHidden && doc != null && doc.isSynced,
+                enter = fadeIn(tween(200, easing = SonifyMotion.DecelEasing)) + expandVertically(tween(220, easing = SonifyMotion.DecelEasing)),
+                exit = fadeOut(tween(150)) + shrinkVertically(tween(180, easing = SonifyMotion.DecelEasing)),
+            ) {
                 val curOffset = doc?.offsetMs ?: 0L
                 val offsetSecLabel = "${if (curOffset > 0) "+" else ""}${"%.1f".format(curOffset / 1000.0)}s"
                 Row(
@@ -795,16 +802,17 @@ fun LyricsOverlayView(
                     Box(
                         modifier = Modifier
                             .size(50.dp)
+                            .pressScale(0.91f)
                             .clip(CircleShape)
                             .background(Color.White)
                             .clickable { wakeControls(); onTogglePlayPause() },
                         contentAlignment = Alignment.Center,
                     ) {
-                        Icon(
-                            imageVector = if (playback.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                            contentDescription = stringResource(if (playback.isPlaying) R.string.common_pause else R.string.common_play),
+                        AnimatedPlayPauseIcon(
+                            isPlaying = playback.isPlaying,
                             tint = Color.Black,
-                            modifier = Modifier.size(30.dp),
+                            size = 30.dp,
+                            contentDescription = stringResource(if (playback.isPlaying) R.string.common_pause else R.string.common_play),
                         )
                     }
                     IconButton(onClick = { wakeControls(); onSkipNext() }) {
@@ -845,8 +853,8 @@ fun LyricsOverlayView(
         // 底部半透明「所见即所得」实时样式调参面板（不遮蔽上方正在流动的高亮歌词）
         androidx.compose.animation.AnimatedVisibility(
             visible = showStylePanel,
-            enter = slideInVertically(tween(260)) { it } + fadeIn(tween(200)),
-            exit = slideOutVertically(tween(220)) { it } + fadeOut(tween(180)),
+            enter = sonifyDrawerSlideInBottom(),
+            exit = sonifyDrawerSlideOutBottom(),
             modifier = Modifier.align(Alignment.BottomCenter),
         ) {
             LyricsLiveStylePanel(
@@ -890,15 +898,22 @@ private fun ToolPill(
     onClick: () -> Unit,
 ) {
     val colors = LocalHiFiColors.current
+    val bgColor by animateColorAsState(
+        targetValue = if (active) colors.accent.copy(alpha = 0.2f) else Color.White.copy(alpha = 0.08f),
+        animationSpec = tween(180, easing = SonifyMotion.DecelEasing),
+        label = "tool_pill_bg",
+    )
+    val borderColor by animateColorAsState(
+        targetValue = if (active) colors.accent.copy(alpha = 0.6f) else Color.Transparent,
+        animationSpec = tween(180, easing = SonifyMotion.DecelEasing),
+        label = "tool_pill_border",
+    )
     Row(
         modifier = Modifier
+            .pressScale(0.94f)
             .clip(RoundedCornerShape(999.dp))
-            .background(if (active) colors.accent.copy(alpha = 0.2f) else Color.White.copy(alpha = 0.08f))
-            .border(
-                1.dp,
-                if (active) colors.accent.copy(alpha = 0.6f) else Color.Transparent,
-                RoundedCornerShape(999.dp),
-            )
+            .background(bgColor)
+            .border(1.dp, borderColor, RoundedCornerShape(999.dp))
             .clickable { onClick() }
             .padding(horizontal = 10.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -924,6 +939,7 @@ private fun OffsetStepChip(label: String, onClick: () -> Unit) {
     val colors = LocalHiFiColors.current
     Box(
         modifier = Modifier
+            .pressScale(0.92f)
             .clip(RoundedCornerShape(8.dp))
             .background(Color.White.copy(alpha = 0.1f))
             .clickable { onClick() }
@@ -969,12 +985,14 @@ fun LyricsSearchSheet(
         sheetState = sheetState,
         containerColor = colors.surface1,
         contentColor = colors.textPrimary,
+        contentWindowInsets = { sonifyBottomSheetWindowInsets() },
     ) {
         BindDialogVolumeControl()
+        SonifySheetContainer {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .navigationBarsPadding()
+                .sonifyNavBarPadding(hiddenBottomDp = 0.dp)
                 .padding(horizontal = 20.dp)
                 .padding(bottom = 22.dp),
         ) {
@@ -1152,6 +1170,7 @@ fun LyricsSearchSheet(
                     Text(stringResource(R.string.common_close), fontSize = 12.sp, color = colors.textPrimary)
                 }
             }
+        }
         }
     }
 }

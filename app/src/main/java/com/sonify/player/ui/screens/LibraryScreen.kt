@@ -2,6 +2,18 @@ package com.sonify.player.ui.screens
 
 import androidx.activity.compose.BackHandler
 import androidx.annotation.StringRes
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -97,7 +109,11 @@ import com.sonify.player.ui.SubsonicDrillState
 import com.sonify.player.ui.SubsonicTab
 import com.sonify.player.ui.components.BatchSelectionBar
 import com.sonify.player.ui.components.PlaylistCoverArt
+import com.sonify.player.ui.components.PlayingEqualizerIndicator
+import com.sonify.player.ui.components.SonifyMotion
 import com.sonify.player.ui.components.TrackSortSheet
+import com.sonify.player.ui.components.pressScale
+import com.sonify.player.ui.components.sonifyTabCrossfadeSpec
 import com.sonify.player.ui.components.VinylDisc
 import com.sonify.player.ui.theme.CoverArtSupport
 import com.sonify.player.ui.theme.LocalHiFiColors
@@ -204,21 +220,6 @@ fun LibraryScreen(
     }
     BackHandler(enabled = selectedSubsonicServer != null && subsonicState.searchActive && subsonicState.drill == SubsonicDrillState.None) {
         onSubsonicToggleSearch(false)
-    }
-
-    val currentGroup = drillGroup
-    if (selectedSubsonicServer == null && currentGroup != null) {
-        GroupDetailScreen(
-            group = currentGroup,
-            currentTrackPath = playback.currentTrack?.path,
-            downloadsByPath = downloadsByPath,
-            onBack = { drillGroup = null },
-            onPlay = { list, idx -> onPlayTracks(list, idx, currentGroup.title) },
-            onTrackMenu = onTrackMenu,
-            onBatchAddToPlaylist = onBatchAddToPlaylist,
-            bottomPadding = bottomPadding,
-        )
-        return
     }
 
     val filteredLocalTracks = remember(tracks, localSearchActive, localSearchQuery) {
@@ -364,15 +365,22 @@ fun LibraryScreen(
                 ) {
                     item(key = "source_local") {
                         val localSelected = selectedSubsonicServer == null
+                        val srcBg by animateColorAsState(
+                            targetValue = if (localSelected) colors.surface3 else colors.surface1,
+                            animationSpec = tween(200, easing = SonifyMotion.DecelEasing),
+                            label = "src_local_bg",
+                        )
+                        val srcBorder by animateColorAsState(
+                            targetValue = if (localSelected) colors.accent.copy(alpha = 0.7f) else colors.hairline,
+                            animationSpec = tween(200, easing = SonifyMotion.DecelEasing),
+                            label = "src_local_border",
+                        )
                         Row(
                             modifier = Modifier
+                                .pressScale(0.95f)
                                 .clip(RoundedCornerShape(999.dp))
-                                .background(if (localSelected) colors.surface3 else colors.surface1)
-                                .border(
-                                    1.dp,
-                                    if (localSelected) colors.accent.copy(alpha = 0.7f) else colors.hairline,
-                                    RoundedCornerShape(999.dp),
-                                )
+                                .background(srcBg)
+                                .border(1.dp, srcBorder, RoundedCornerShape(999.dp))
                                 .clickable { onSelectLocalSource() }
                                 .padding(horizontal = 12.dp, vertical = 6.dp),
                             verticalAlignment = Alignment.CenterVertically,
@@ -395,15 +403,22 @@ fun LibraryScreen(
 
                     items(subsonicServers, key = { "srv_${it.id}" }) { srv ->
                         val srvSelected = selectedSubsonicServer?.id == srv.id
+                        val srvBg by animateColorAsState(
+                            targetValue = if (srvSelected) colors.surface3 else colors.surface1,
+                            animationSpec = tween(200, easing = SonifyMotion.DecelEasing),
+                            label = "srv_chip_bg",
+                        )
+                        val srvBorder by animateColorAsState(
+                            targetValue = if (srvSelected) colors.exclusiveGreen.copy(alpha = 0.75f) else colors.hairline,
+                            animationSpec = tween(200, easing = SonifyMotion.DecelEasing),
+                            label = "srv_chip_border",
+                        )
                         Row(
                             modifier = Modifier
+                                .pressScale(0.95f)
                                 .clip(RoundedCornerShape(999.dp))
-                                .background(if (srvSelected) colors.surface3 else colors.surface1)
-                                .border(
-                                    1.dp,
-                                    if (srvSelected) colors.exclusiveGreen.copy(alpha = 0.75f) else colors.hairline,
-                                    RoundedCornerShape(999.dp),
-                                )
+                                .background(srvBg)
+                                .border(1.dp, srvBorder, RoundedCornerShape(999.dp))
                                 .clickable { onSelectSubsonicServer(srv) }
                                 .padding(horizontal = 12.dp, vertical = 6.dp),
                             verticalAlignment = Alignment.CenterVertically,
@@ -461,6 +476,7 @@ fun LibraryScreen(
                     server = selectedSubsonicServer,
                     state = subsonicState,
                     currentTrackPath = playback.currentTrack?.path,
+                    isPlaying = playback.isPlaying,
                     downloadsByPath = downloadsByPath,
                     onSelectTab = onSubsonicSelectTab,
                     onSelectFolder = onSubsonicSelectFolder,
@@ -489,7 +505,11 @@ fun LibraryScreen(
             }
 
             // 本地即时搜索输入框
-            if (localSearchActive) {
+            AnimatedVisibility(
+                visible = localSearchActive,
+                enter = expandVertically(tween(220, easing = SonifyMotion.DecelEasing)) + fadeIn(tween(180)),
+                exit = shrinkVertically(tween(180, easing = SonifyMotion.DecelEasing)) + fadeOut(tween(140)),
+            ) {
                 OutlinedTextField(
                     value = localSearchQuery,
                     onValueChange = { localSearchQuery = it },
@@ -517,7 +537,11 @@ fun LibraryScreen(
             }
 
             // 扫描进度条
-            if (scanState.isScanning) {
+            AnimatedVisibility(
+                visible = scanState.isScanning,
+                enter = expandVertically(tween(220, easing = SonifyMotion.DecelEasing)) + fadeIn(tween(180)),
+                exit = shrinkVertically(tween(200, easing = SonifyMotion.DecelEasing)) + fadeOut(tween(160)),
+            ) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -617,10 +641,21 @@ fun LibraryScreen(
             ) {
                 items(LibraryFilter.entries) { item ->
                     val selected = item == filter
+                    val chipBg by animateColorAsState(
+                        targetValue = if (selected) colors.accent else colors.surface2,
+                        animationSpec = tween(200, easing = SonifyMotion.DecelEasing),
+                        label = "lib_filter_bg",
+                    )
+                    val chipFg by animateColorAsState(
+                        targetValue = if (selected) colors.onAccent else colors.textPrimary,
+                        animationSpec = tween(200, easing = SonifyMotion.DecelEasing),
+                        label = "lib_filter_fg",
+                    )
                     Box(
                         modifier = Modifier
+                            .pressScale(0.95f)
                             .clip(RoundedCornerShape(999.dp))
-                            .background(if (selected) colors.accent else colors.surface2)
+                            .background(chipBg)
                             .clickable { onSelectFilter(item) }
                             .padding(horizontal = 15.dp, vertical = 7.dp),
                         contentAlignment = Alignment.Center,
@@ -629,7 +664,7 @@ fun LibraryScreen(
                             text = stringResource(item.labelRes),
                             fontSize = 13.sp,
                             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                            color = if (selected) colors.onAccent else colors.textPrimary,
+                            color = chipFg,
                         )
                     }
                 }
@@ -647,7 +682,13 @@ fun LibraryScreen(
                 return@Column
             }
 
-            when (filter) {
+            AnimatedContent(
+                targetState = filter,
+                transitionSpec = { sonifyTabCrossfadeSpec() },
+                label = "lib_filter_content",
+                modifier = Modifier.weight(1f),
+            ) { currentFilter ->
+            when (currentFilter) {
                 LibraryFilter.SONGS -> {
                     LazyColumn(
                         modifier = Modifier.fillMaxSize(),
@@ -715,27 +756,31 @@ fun LibraryScreen(
                         }
                         itemsIndexed(sortedLocalSongs, key = { _, t -> t.path }) { idx, track ->
                             val isSel = selectedPaths.contains(track.path)
-                            TrackRowItem(
-                                track = track,
-                                isCurrent = playback.currentTrack?.path == track.path,
-                                selectionMode = multiSelect,
-                                isSelected = isSel,
-                                onClick = {
-                                    if (multiSelect) {
-                                        if (isSel) selectedPaths.remove(track.path) else selectedPaths.add(track.path)
-                                    } else {
-                                        onPlayTracks(sortedLocalSongs, idx, ctx.getString(R.string.lib_all_songs))
-                                    }
-                                },
-                                onLongClick = {
-                                    if (!multiSelect) {
-                                        multiSelect = true
-                                        selectedPaths.clear()
-                                        selectedPaths.add(track.path)
-                                    }
-                                },
-                                onMoreClick = { onTrackMenu(track) },
-                            )
+                            val isCur = playback.currentTrack?.path == track.path
+                            Box(modifier = Modifier.animateItem()) {
+                                TrackRowItem(
+                                    track = track,
+                                    isCurrent = isCur,
+                                    isPlaying = playback.isPlaying && isCur,
+                                    selectionMode = multiSelect,
+                                    isSelected = isSel,
+                                    onClick = {
+                                        if (multiSelect) {
+                                            if (isSel) selectedPaths.remove(track.path) else selectedPaths.add(track.path)
+                                        } else {
+                                            onPlayTracks(sortedLocalSongs, idx, ctx.getString(R.string.lib_all_songs))
+                                        }
+                                    },
+                                    onLongClick = {
+                                        if (!multiSelect) {
+                                            multiSelect = true
+                                            selectedPaths.clear()
+                                            selectedPaths.add(track.path)
+                                        }
+                                    },
+                                    onMoreClick = { onTrackMenu(track) },
+                                )
+                            }
                         }
                     }
                 }
@@ -906,6 +951,7 @@ fun LibraryScreen(
                             Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .pressScale(0.96f)
                                     .clickable { drillGroup = group }
                             ) {
                                 CoverSquare(
@@ -1114,27 +1160,31 @@ fun LibraryScreen(
                             }
                             itemsIndexed(favoriteTracks, key = { _, t -> t.path }) { idx, track ->
                                 val isSel = selectedPaths.contains(track.path)
-                                TrackRowItem(
-                                    track = track,
-                                    isCurrent = playback.currentTrack?.path == track.path,
-                                    selectionMode = multiSelect,
-                                    isSelected = isSel,
-                                    onClick = {
-                                        if (multiSelect) {
-                                            if (isSel) selectedPaths.remove(track.path) else selectedPaths.add(track.path)
-                                        } else {
-                                            onPlayTracks(favoriteTracks, idx, ctx.getString(R.string.lib_filter_favorites))
-                                        }
-                                    },
-                                    onLongClick = {
-                                        if (!multiSelect) {
-                                            multiSelect = true
-                                            selectedPaths.clear()
-                                            selectedPaths.add(track.path)
-                                        }
-                                    },
-                                    onMoreClick = { onTrackMenu(track) },
-                                )
+                                val isCur = playback.currentTrack?.path == track.path
+                                Box(modifier = Modifier.animateItem()) {
+                                    TrackRowItem(
+                                        track = track,
+                                        isCurrent = isCur,
+                                        isPlaying = playback.isPlaying && isCur,
+                                        selectionMode = multiSelect,
+                                        isSelected = isSel,
+                                        onClick = {
+                                            if (multiSelect) {
+                                                if (isSel) selectedPaths.remove(track.path) else selectedPaths.add(track.path)
+                                            } else {
+                                                onPlayTracks(favoriteTracks, idx, ctx.getString(R.string.lib_filter_favorites))
+                                            }
+                                        },
+                                        onLongClick = {
+                                            if (!multiSelect) {
+                                                multiSelect = true
+                                                selectedPaths.clear()
+                                                selectedPaths.add(track.path)
+                                            }
+                                        },
+                                        onMoreClick = { onTrackMenu(track) },
+                                    )
+                                }
                             }
                         }
                     }
@@ -1219,37 +1269,49 @@ fun LibraryScreen(
                             }
                             itemsIndexed(downloadedTracks, key = { _, t -> t.path }) { idx, track ->
                                 val isSel = selectedPaths.contains(track.path)
-                                TrackRowItem(
-                                    track = track,
-                                    isCurrent = playback.currentTrack?.path == track.path,
-                                    isDownloaded = true,
-                                    selectionMode = multiSelect,
-                                    isSelected = isSel,
-                                    onClick = {
-                                        if (multiSelect) {
-                                            if (isSel) selectedPaths.remove(track.path) else selectedPaths.add(track.path)
-                                        } else {
-                                            onPlayTracks(downloadedTracks, idx, ctx.getString(R.string.lib_offline_downloads_label))
-                                        }
-                                    },
-                                    onLongClick = {
-                                        if (!multiSelect) {
-                                            multiSelect = true
-                                            selectedPaths.clear()
-                                            selectedPaths.add(track.path)
-                                        }
-                                    },
-                                    onMoreClick = { onTrackMenu(track) },
-                                )
+                                val isCur = playback.currentTrack?.path == track.path
+                                Box(modifier = Modifier.animateItem()) {
+                                    TrackRowItem(
+                                        track = track,
+                                        isCurrent = isCur,
+                                        isPlaying = playback.isPlaying && isCur,
+                                        isDownloaded = true,
+                                        selectionMode = multiSelect,
+                                        isSelected = isSel,
+                                        onClick = {
+                                            if (multiSelect) {
+                                                if (isSel) selectedPaths.remove(track.path) else selectedPaths.add(track.path)
+                                            } else {
+                                                onPlayTracks(downloadedTracks, idx, ctx.getString(R.string.lib_offline_downloads_label))
+                                            }
+                                        },
+                                        onLongClick = {
+                                            if (!multiSelect) {
+                                                multiSelect = true
+                                                selectedPaths.clear()
+                                                selectedPaths.add(track.path)
+                                            }
+                                        },
+                                        onMoreClick = { onTrackMenu(track) },
+                                    )
+                                }
                             }
                         }
                     }
                 }
             }
+            }
         }
 
         // 多选模式底部批量加入歌单操作栏
-        if (multiSelect && selectedSubsonicServer == null) {
+        AnimatedVisibility(
+            visible = multiSelect && selectedSubsonicServer == null,
+            enter = slideInVertically(tween(220, easing = SonifyMotion.DecelEasing)) { it } + fadeIn(tween(180)),
+            exit = slideOutVertically(tween(180, easing = SonifyMotion.DecelEasing)) { it } + fadeOut(tween(140)),
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(bottom = bottomPadding + 6.dp),
+        ) {
             val activeList = when (filter) {
                 LibraryFilter.SONGS -> sortedLocalSongs
                 LibraryFilter.FAVORITES -> favoriteTracks
@@ -1280,9 +1342,28 @@ fun LibraryScreen(
                     multiSelect = false
                     selectedPaths.clear()
                 },
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .padding(bottom = bottomPadding + 6.dp),
+            )
+        }
+
+        // 专辑 / 艺人 / 文件夹二级钻取叠加页（保留主列表滚动位置）
+        AnimatedVisibility(
+            visible = selectedSubsonicServer == null && drillGroup != null,
+            enter = slideInHorizontally(tween(SonifyMotion.PageTransitionMs, easing = SonifyMotion.DecelEasing)) { it / 4 } +
+                fadeIn(tween(220, easing = SonifyMotion.DecelEasing)),
+            exit = slideOutHorizontally(tween(SonifyMotion.SheetExitDurationMs, easing = SonifyMotion.DecelEasing)) { it / 4 } +
+                fadeOut(tween(160)),
+        ) {
+            val currentGroup = drillGroup ?: return@AnimatedVisibility
+            GroupDetailScreen(
+                group = currentGroup,
+                currentTrackPath = playback.currentTrack?.path,
+                isPlaying = playback.isPlaying,
+                downloadsByPath = downloadsByPath,
+                onBack = { drillGroup = null },
+                onPlay = { list, idx -> onPlayTracks(list, idx, currentGroup.title) },
+                onTrackMenu = onTrackMenu,
+                onBatchAddToPlaylist = onBatchAddToPlaylist,
+                bottomPadding = bottomPadding,
             )
         }
     }
@@ -1308,6 +1389,7 @@ fun LibraryScreen(
 private fun GroupDetailScreen(
     group: DrillDownGroup,
     currentTrackPath: String?,
+    isPlaying: Boolean = false,
     downloadsByPath: Map<String, DownloadedTrackEntity>,
     onBack: () -> Unit,
     onPlay: (List<TrackEntity>, Int) -> Unit,
@@ -1423,28 +1505,32 @@ private fun GroupDetailScreen(
 
             itemsIndexed(group.tracks, key = { _, t -> t.path }) { idx, track ->
                 val isSel = selectedPaths.contains(track.path)
-                TrackRowItem(
-                    track = track,
-                    isCurrent = currentTrackPath == track.path,
-                    isDownloaded = downloadsByPath.containsKey(track.path),
-                    selectionMode = multiSelect,
-                    isSelected = isSel,
-                    onClick = {
-                        if (multiSelect) {
-                            if (isSel) selectedPaths.remove(track.path) else selectedPaths.add(track.path)
-                        } else {
-                            onPlay(group.tracks, idx)
-                        }
-                    },
-                    onLongClick = {
-                        if (!multiSelect) {
-                            multiSelect = true
-                            selectedPaths.clear()
-                            selectedPaths.add(track.path)
-                        }
-                    },
-                    onMoreClick = { onTrackMenu(track) },
-                )
+                val isCur = currentTrackPath == track.path
+                Box(modifier = Modifier.animateItem()) {
+                    TrackRowItem(
+                        track = track,
+                        isCurrent = isCur,
+                        isPlaying = isPlaying && isCur,
+                        isDownloaded = downloadsByPath.containsKey(track.path),
+                        selectionMode = multiSelect,
+                        isSelected = isSel,
+                        onClick = {
+                            if (multiSelect) {
+                                if (isSel) selectedPaths.remove(track.path) else selectedPaths.add(track.path)
+                            } else {
+                                onPlay(group.tracks, idx)
+                            }
+                        },
+                        onLongClick = {
+                            if (!multiSelect) {
+                                multiSelect = true
+                                selectedPaths.clear()
+                                selectedPaths.add(track.path)
+                            }
+                        },
+                        onMoreClick = { onTrackMenu(track) },
+                    )
+                }
             }
         }
 
@@ -1486,6 +1572,7 @@ private fun GroupDetailScreen(
 fun TrackRowItem(
     track: TrackEntity,
     isCurrent: Boolean,
+    isPlaying: Boolean = false,
     onClick: () -> Unit,
     isDownloaded: Boolean = false,
     selectionMode: Boolean = false,
@@ -1494,10 +1581,25 @@ fun TrackRowItem(
     onMoreClick: (() -> Unit)? = null,
 ) {
     val colors = LocalHiFiColors.current
+    val rowBg by animateColorAsState(
+        targetValue = when {
+            isSelected -> colors.accent.copy(alpha = 0.14f)
+            isCurrent -> colors.accent.copy(alpha = 0.06f)
+            else -> Color.Transparent
+        },
+        animationSpec = tween(220, easing = SonifyMotion.DecelEasing),
+        label = "track_row_bg",
+    )
+    val titleColor by animateColorAsState(
+        targetValue = if (isCurrent) colors.accent else colors.textPrimary,
+        animationSpec = tween(220, easing = SonifyMotion.DecelEasing),
+        label = "track_title_color",
+    )
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .background(if (isSelected) colors.accent.copy(alpha = 0.12f) else Color.Transparent)
+            .pressScale(0.985f)
+            .background(rowBg)
             .combinedClickable(
                 onClick = onClick,
                 onLongClick = onLongClick,
@@ -1527,14 +1629,25 @@ fun TrackRowItem(
         )
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
-            Text(
-                text = track.title,
-                fontSize = 15.sp,
-                fontWeight = if (isCurrent) FontWeight.SemiBold else FontWeight.Normal,
-                color = if (isCurrent) colors.accent else colors.textPrimary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (isCurrent) {
+                    PlayingEqualizerIndicator(
+                        isPlaying = isPlaying,
+                        color = colors.accent,
+                        modifier = Modifier
+                            .padding(end = 6.dp)
+                            .size(12.dp),
+                    )
+                }
+                Text(
+                    text = track.title,
+                    fontSize = 15.sp,
+                    fontWeight = if (isCurrent) FontWeight.SemiBold else FontWeight.Normal,
+                    color = titleColor,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
             Spacer(Modifier.height(2.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (isDownloaded) {

@@ -1,5 +1,14 @@
 package com.sonify.player.ui.components
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
@@ -17,8 +26,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Headphones
-import androidx.compose.material.icons.rounded.Pause
-import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Usb
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -34,6 +41,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
@@ -68,26 +76,43 @@ fun MiniPlayerBar(
     val track = playback.currentTrack ?: return
     val colors = LocalHiFiColors.current
 
-    var ambient by remember(track.coverPath) { mutableStateOf(colors.surface2) }
+    var ambientTarget by remember(track.coverPath) { mutableStateOf(colors.surface2) }
     LaunchedEffect(track.coverPath, ambientEnabled) {
-        ambient = if (ambientEnabled) {
+        ambientTarget = if (ambientEnabled) {
             AmbientColorExtractor.extract(track.coverPath)
         } else {
             colors.surface2
         }
     }
+    val ambient by animateColorAsState(
+        targetValue = ambientTarget,
+        animationSpec = tween(480, easing = SonifyMotion.DecelEasing),
+        label = "mini_ambient",
+    )
 
     val isUsbExclusive = activeRoute == ActiveOutputRoute.USB_EXCLUSIVE && usbState.isConnected
-    val progress = if (playback.durationMs > 0) {
+    val rawProgress = if (playback.durationMs > 0) {
         (playback.positionMs.toFloat() / playback.durationMs.toFloat()).coerceIn(0f, 1f)
     } else 0f
+    val progress by animateFloatAsState(
+        targetValue = rawProgress,
+        animationSpec = tween(180, easing = SonifyMotion.DecelEasing),
+        label = "mini_progress",
+    )
 
     var dragAccum by remember { mutableFloatStateOf(0f) }
+    val dampedDragX by animateFloatAsState(
+        targetValue = SonifyMotion.elasticDragOffset(dragAccum, maxVisualPx = 54f, resistance = 0.5f),
+        animationSpec = SonifyMotion.snappySpring(),
+        label = "mini_drag_x",
+    )
 
     Column(
         modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = 8.dp, vertical = 4.dp)
+            .graphicsLayer { translationX = dampedDragX }
+            .pressScale(0.985f)
             .clip(RoundedCornerShape(10.dp))
             .background(ambient)
             .clickable { onOpenNowPlaying() }
@@ -100,6 +125,7 @@ fun MiniPlayerBar(
                         else if (dragAccum > 90f) onSkipPrev()
                         dragAccum = 0f
                     },
+                    onDragCancel = { dragAccum = 0f },
                 )
             }
     ) {
@@ -118,54 +144,65 @@ fun MiniPlayerBar(
 
             Spacer(Modifier.width(10.dp))
 
-            Column(
+            AnimatedContent(
+                targetState = track.path,
+                transitionSpec = {
+                    (slideInHorizontally(tween(220, easing = SonifyMotion.DecelEasing)) { 24 } +
+                        fadeIn(tween(200))) togetherWith
+                        (slideOutHorizontally(tween(150)) { -20 } + fadeOut(tween(140)))
+                },
+                label = "mini_track_meta",
                 modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.Center,
             ) {
-                Text(
-                    text = track.title,
-                    color = colors.textPrimary,
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.Medium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp),
-                ) {
-                    if (isUsbExclusive) {
-                        Box(
-                            modifier = Modifier
-                                .size(6.dp)
-                                .clip(CircleShape)
-                                .background(colors.exclusiveGreen)
-                        )
-                        val sr = usbState.stats.rate.takeIf { it > 0 } ?: track.sampleRate
-                        val srTxt = if (sr > 0) {
-                            if (sr % 1000 == 0) "${sr / 1000}k" else "%.1fk".format(sr / 1000.0)
-                        } else ""
-                        Text(
-                            text = "${usbState.deviceDisplayName} · $srTxt",
-                            color = colors.exclusiveGreen,
-                            fontSize = 11.sp,
-                            fontFamily = FontFamily.Monospace,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    } else {
-                        Text(
-                            text = track.artist,
-                            color = colors.textSecondary,
-                            fontSize = 12.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
+                Column(verticalArrangement = Arrangement.Center) {
+                    Text(
+                        text = track.title,
+                        color = colors.textPrimary,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    ) {
+                        if (isUsbExclusive) {
+                            Box(
+                                modifier = Modifier
+                                    .size(6.dp)
+                                    .clip(CircleShape)
+                                    .background(colors.exclusiveGreen)
+                            )
+                            val sr = usbState.stats.rate.takeIf { it > 0 } ?: track.sampleRate
+                            val srTxt = if (sr > 0) {
+                                if (sr % 1000 == 0) "${sr / 1000}k" else "%.1fk".format(sr / 1000.0)
+                            } else ""
+                            Text(
+                                text = "${usbState.deviceDisplayName} · $srTxt",
+                                color = colors.exclusiveGreen,
+                                fontSize = 11.sp,
+                                fontFamily = FontFamily.Monospace,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        } else {
+                            Text(
+                                text = track.artist,
+                                color = colors.textSecondary,
+                                fontSize = 12.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                     }
                 }
             }
 
-            IconButton(onClick = onOpenOutputSheet) {
+            IconButton(
+                onClick = onOpenOutputSheet,
+                modifier = Modifier.pressScale(0.90f),
+            ) {
                 Icon(
                     imageVector = if (isUsbExclusive) Icons.Rounded.Usb else Icons.Rounded.Headphones,
                     contentDescription = stringResource(R.string.player_output_device),
@@ -174,12 +211,15 @@ fun MiniPlayerBar(
                 )
             }
 
-            IconButton(onClick = onTogglePlayPause) {
-                Icon(
-                    imageVector = if (playback.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                    contentDescription = stringResource(if (playback.isPlaying) R.string.common_pause else R.string.common_play),
+            IconButton(
+                onClick = onTogglePlayPause,
+                modifier = Modifier.pressScale(0.88f),
+            ) {
+                AnimatedPlayPauseIcon(
+                    isPlaying = playback.isPlaying,
                     tint = colors.textPrimary,
-                    modifier = Modifier.size(28.dp),
+                    size = 28.dp,
+                    contentDescription = stringResource(if (playback.isPlaying) R.string.common_pause else R.string.common_play),
                 )
             }
         }

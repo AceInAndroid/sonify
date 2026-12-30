@@ -41,6 +41,18 @@ data class ChangelogEntry(
 object ReleaseNotesCatalog {
     val entriesZh: List<ChangelogEntry> = listOf(
         ChangelogEntry(
+            versionName = "1.4.0",
+            versionCode = 140,
+            releaseDate = "2026-12-30",
+            summary = "全屏沉浸系统级对齐、60fps 全链路物理动效、横竖屏丝滑衔接与折叠回归曲库",
+            highlights = listOf(
+                "全局边到边全屏沉浸对齐：统一 SystemBarsController 与全部 13 个底部抽屉沉浸策略，修复播放页、歌词页、曲库页、搜索页及软键盘收起后的系统导航栏漏边",
+                "60fps 全链路物理动效体系：新增 SonifyMotion 弹簧与曲线系统，升级底部抽屉进出场、曲库列表与 3 Tab 切换、歌单详情、在线曲库、收藏爱心微交互与全局搜索转场",
+                "竖屏 ↔ 横屏双阶段旋转衔接：启用 ROTATION_ANIMATION_CROSSFADE 无黑闪跨屏过渡，配合黑胶唱片与歌词面板的交错入场与优雅退场",
+                "播放页左上角平滑折叠回归曲库：点击左上角折叠按钮时画面收敛至底部 MiniPlayer 并触发弹性脉冲反馈；同步强化 USB 硬件音量会话隔离与下载/歌单稳定性",
+            ),
+        ),
+        ChangelogEntry(
             versionName = "1.3.0",
             versionCode = 130,
             releaseDate = "2026-12-30",
@@ -116,6 +128,18 @@ object ReleaseNotesCatalog {
     )
 
     val entriesEn: List<ChangelogEntry> = listOf(
+        ChangelogEntry(
+            versionName = "1.4.0",
+            versionCode = 140,
+            releaseDate = "2026-12-30",
+            summary = "Global Edge-to-Edge Immersion, 60fps Fluid Motion System, Rotation Crossfade & Collapse-to-Library",
+            highlights = listOf(
+                "Global edge-to-edge immersion: unified SystemBarsController and all 13 modal bottom sheets to eliminate navigation bar leaks across screens, sheets, and IME dismiss",
+                "60fps fluid motion system: added SonifyMotion spring curves across bottom sheets, song lists, 3-tab transitions, playlists, Subsonic library, heart burst, and global search",
+                "Two-stage portrait ↔ landscape crossfade: ROTATION_ANIMATION_CROSSFADE transition with staggered vinyl & lyrics entrance and exit choreography",
+                "Top-left collapse-to-library docking: smooth scale-down from NowPlaying back to the MiniPlayer with spring pulse, plus USB volume session isolation & download fixes",
+            ),
+        ),
         ChangelogEntry(
             versionName = "1.3.0",
             versionCode = 130,

@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -71,6 +72,8 @@ import com.sonify.player.data.DarkCanvasStyle
 import com.sonify.player.i18n.SonifyLocaleManager
 import com.sonify.player.ui.theme.HiFiPlayerTheme
 import com.sonify.player.ui.theme.LocalHiFiColors
+import com.sonify.player.ui.theme.SystemBarsController
+import com.sonify.player.ui.theme.SystemBarsSpec
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.io.File
@@ -89,6 +92,8 @@ class CrashRecoveryActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        SystemBarsController.enableEdgeToEdge(window)
+        SystemBarsController.apply(window, SystemBarsSpec(hideStatusBar = true, hideNavBar = true, keepScreenOn = false))
 
         val reportPath = intent.getStringExtra(EXTRA_REPORT_PATH).orEmpty()
         val isLoopBroken = intent.getBooleanExtra(EXTRA_LOOP_BROKEN, false)
@@ -150,6 +155,13 @@ class CrashRecoveryActivity : ComponentActivity() {
         const val EXTRA_BASE_URL = "extra_base_url"
         const val EXTRA_FROM_CRASH_RECOVERY = "extra_from_crash_recovery"
     }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) {
+            SystemBarsController.apply(window, SystemBarsSpec(hideStatusBar = true, hideNavBar = true, keepScreenOn = false))
+        }
+    }
 }
 
 @Composable
@@ -200,8 +212,7 @@ private fun CrashRecoveryContent(
         modifier = Modifier
             .fillMaxSize()
             .background(colors.canvas)
-            .statusBarsPadding()
-            .navigationBarsPadding()
+            .displayCutoutPadding()
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 24.dp, vertical = 28.dp),
         horizontalAlignment = Alignment.CenterHorizontally,

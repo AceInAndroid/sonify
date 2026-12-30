@@ -109,4 +109,17 @@ class ImmersiveBarRuleTest {
         assertTrue(paused.hideNavBar)
         assertFalse(paused.keepScreenOn)
     }
+
+    @Test
+    fun defaultAppSettings_enablesGlobalFullscreenAcrossAllNonPlayerTabs() {
+        val defaults = AppSettings()
+        val libraryOrUsbSpec = ImmersiveBarRule.resolve(
+            settings = defaults,
+            isPlayerSurface = false,
+            isPlaying = false,
+        )
+        assertTrue(libraryOrUsbSpec.hideStatusBar)
+        assertTrue(libraryOrUsbSpec.hideNavBar)
+        assertFalse(libraryOrUsbSpec.keepScreenOn)
+    }
 }

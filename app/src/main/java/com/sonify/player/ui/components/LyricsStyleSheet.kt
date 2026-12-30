@@ -1,5 +1,7 @@
 package com.sonify.player.ui.components
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -30,6 +32,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -123,6 +126,7 @@ fun LyricsLiveStylePanel(
             }
             Row(
                 modifier = Modifier
+                    .pressScale(0.94f)
                     .clip(RoundedCornerShape(999.dp))
                     .background(Color.White.copy(alpha = 0.08f))
                     .clickable { actions.onResetDefaults() }
@@ -360,13 +364,29 @@ private fun StyleOptionChip(
     onClick: () -> Unit,
 ) {
     val colors = LocalHiFiColors.current
+    val bgColor by animateColorAsState(
+        targetValue = if (selected) colors.accent else Color.White.copy(alpha = 0.08f),
+        animationSpec = tween(180, easing = SonifyMotion.DecelEasing),
+        label = "style_chip_bg",
+    )
+    val borderColor by animateColorAsState(
+        targetValue = if (selected) colors.accent else Color.White.copy(alpha = 0.08f),
+        animationSpec = tween(180, easing = SonifyMotion.DecelEasing),
+        label = "style_chip_border",
+    )
+    val textColor by animateColorAsState(
+        targetValue = if (selected) colors.onAccent else colors.textPrimary,
+        animationSpec = tween(180, easing = SonifyMotion.DecelEasing),
+        label = "style_chip_fg",
+    )
     Box(
         modifier = Modifier
+            .pressScale(0.94f)
             .clip(RoundedCornerShape(10.dp))
-            .background(if (selected) colors.accent else Color.White.copy(alpha = 0.08f))
+            .background(bgColor)
             .border(
                 width = 1.dp,
-                color = if (selected) colors.accent else Color.White.copy(alpha = 0.08f),
+                color = borderColor,
                 shape = RoundedCornerShape(10.dp),
             )
             .clickable { onClick() }
@@ -377,7 +397,7 @@ private fun StyleOptionChip(
             fontSize = 12.sp,
             fontFamily = fontFamily,
             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-            color = if (selected) colors.onAccent else colors.textPrimary,
+            color = textColor,
         )
     }
 }
@@ -389,18 +409,29 @@ private fun AlignIconChip(
     onClick: () -> Unit,
 ) {
     val colors = LocalHiFiColors.current
+    val bgColor by animateColorAsState(
+        targetValue = if (selected) colors.accent else Color.White.copy(alpha = 0.08f),
+        animationSpec = tween(180, easing = SonifyMotion.DecelEasing),
+        label = "align_chip_bg",
+    )
+    val iconTint by animateColorAsState(
+        targetValue = if (selected) colors.onAccent else colors.textPrimary,
+        animationSpec = tween(180, easing = SonifyMotion.DecelEasing),
+        label = "align_chip_fg",
+    )
     Box(
         modifier = Modifier
             .size(34.dp)
+            .pressScale(0.92f)
             .clip(RoundedCornerShape(10.dp))
-            .background(if (selected) colors.accent else Color.White.copy(alpha = 0.08f))
+            .background(bgColor)
             .clickable { onClick() },
         contentAlignment = Alignment.Center,
     ) {
         Icon(
             imageVector = icon,
             contentDescription = null,
-            tint = if (selected) colors.onAccent else colors.textPrimary,
+            tint = iconTint,
             modifier = Modifier.size(18.dp),
         )
     }

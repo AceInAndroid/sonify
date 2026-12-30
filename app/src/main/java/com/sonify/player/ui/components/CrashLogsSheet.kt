@@ -53,6 +53,8 @@ import com.sonify.player.R
 import com.sonify.player.crash.CrashReport
 import com.sonify.player.crash.CrashReporter
 import com.sonify.player.ui.theme.LocalHiFiColors
+import com.sonify.player.ui.theme.sonifyBottomSheetWindowInsets
+import com.sonify.player.ui.theme.sonifyNavBarPadding
 import kotlinx.coroutines.launch
 import java.io.File
 import java.text.SimpleDateFormat
@@ -83,12 +85,14 @@ fun CrashLogsSheet(
         sheetState = sheetState,
         containerColor = colors.surface1,
         contentColor = colors.textPrimary,
+        contentWindowInsets = { sonifyBottomSheetWindowInsets() },
     ) {
         BindDialogVolumeControl()
+        SonifySheetContainer {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .navigationBarsPadding()
+                .sonifyNavBarPadding(hiddenBottomDp = 0.dp)
                 .padding(horizontal = 20.dp)
                 .padding(bottom = 22.dp),
         ) {
@@ -158,6 +162,7 @@ fun CrashLogsSheet(
                 }
             }
         }
+        }
     }
 }
 
@@ -175,6 +180,7 @@ private fun CrashLogItemCard(
     Column(
         modifier = Modifier
             .fillMaxWidth()
+            .pressScale(0.98f)
             .clip(RoundedCornerShape(12.dp))
             .background(colors.surface2)
             .border(1.dp, colors.hairline, RoundedCornerShape(12.dp))

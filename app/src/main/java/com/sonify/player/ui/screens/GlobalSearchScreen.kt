@@ -2,10 +2,24 @@ package com.sonify.player.ui.screens
 
 import androidx.activity.compose.BackHandler
 import androidx.annotation.StringRes
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -59,6 +73,8 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -82,6 +98,10 @@ import com.sonify.player.search.SearchNormalizer
 import com.sonify.player.subsonic.SubsonicAlbum
 import com.sonify.player.subsonic.SubsonicSearchResult
 import com.sonify.player.ui.components.PlaylistCoverArt
+import com.sonify.player.ui.components.PlayingEqualizerIndicator
+import com.sonify.player.ui.components.SonifyMotion
+import com.sonify.player.ui.components.pressScale
+import com.sonify.player.ui.components.sonifyTabCrossfadeSpec
 import com.sonify.player.ui.theme.LocalHiFiColors
 import com.sonify.player.ui.theme.formatDuration
 import kotlinx.coroutines.Dispatchers
@@ -112,6 +132,7 @@ fun GlobalSearchScreen(
     activeSubsonicServer: SubsonicServerEntity?,
     searchHistory: List<String>,
     currentTrackPath: String?,
+    isPlaying: Boolean = false,
     onBack: () -> Unit,
     onAddSearchHistory: (String) -> Unit,
     onRemoveSearchHistory: (String) -> Unit,
@@ -127,6 +148,8 @@ fun GlobalSearchScreen(
     val colors = LocalHiFiColors.current
     val context = LocalContext.current
     val focusRequester = remember { FocusRequester() }
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
 
     var query by remember { mutableStateOf("") }
     var category by remember { mutableStateOf(SearchCategory.ALL) }
@@ -137,6 +160,15 @@ fun GlobalSearchScreen(
     // 专辑/艺人钻取二级视图
     var openLocalAlbum by remember { mutableStateOf<SearchAlbumHit?>(null) }
     var openLocalArtist by remember { mutableStateOf<SearchArtistHit?>(null) }
+    var lastDrillAlbum by remember { mutableStateOf<SearchAlbumHit?>(null) }
+    var lastDrillArtist by remember { mutableStateOf<SearchArtistHit?>(null) }
+    if (openLocalAlbum != null) {
+        lastDrillAlbum = openLocalAlbum
+        lastDrillArtist = null
+    } else if (openLocalArtist != null) {
+        lastDrillArtist = openLocalArtist
+        lastDrillAlbum = null
+    }
 
     BackHandler {
         when {
@@ -187,71 +219,21 @@ fun GlobalSearchScreen(
     fun commitQuery(raw: String) {
         val cleaned = raw.trim()
         if (cleaned.isNotEmpty()) onAddSearchHistory(cleaned)
+        keyboardController?.hide()
+        focusManager.clearFocus()
     }
 
-    // 二级钻取：本地专辑或艺人详情
-    val drillAlbum = openLocalAlbum
-    val drillArtist = openLocalArtist
-    if (drillAlbum != null || drillArtist != null) {
-        val headerTitle = drillAlbum?.title ?: drillArtist!!.name
-        val headerSub = drillAlbum?.artist ?: stringResource(R.string.common_local_tracks_count, drillArtist!!.tracks.size)
-        val drillTracks = drillAlbum?.tracks ?: drillArtist!!.tracks
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(colors.canvas),
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 8.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                IconButton(onClick = {
-                    openLocalAlbum = null
-                    openLocalArtist = null
-                }) {
-                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = stringResource(R.string.search_back_to_search), tint = colors.textPrimary)
-                }
-                Column(Modifier.weight(1f)) {
-                    Text(headerTitle, fontSize = 17.sp, fontWeight = FontWeight.Bold, color = colors.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(headerSub, fontSize = 12.sp, color = colors.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-                Row(
-                    modifier = Modifier
-                        .padding(end = 8.dp)
-                        .clip(RoundedCornerShape(999.dp))
-                        .background(colors.accent)
-                        .clickable {
-                            if (drillTracks.isNotEmpty()) onPlayTracks(drillTracks, 0, headerTitle)
-                        }
-                        .padding(horizontal = 14.dp, vertical = 7.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Icon(Icons.Rounded.PlayArrow, contentDescription = null, tint = colors.onAccent, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(3.dp))
-                    Text(stringResource(R.string.common_play), fontSize = 12.sp, fontWeight = FontWeight.Bold, color = colors.onAccent)
-                }
-            }
-            LazyColumn(
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(bottom = bottomPadding + 20.dp),
-            ) {
-                itemsIndexed(drillTracks, key = { _, t -> t.path }) { idx, track ->
-                    SearchSongRow(
-                        track = track,
-                        tokens = emptyList(),
-                        isCurrent = currentTrackPath == track.path,
-                        isRemote = false,
-                        onClick = { onPlayTracks(drillTracks, idx, headerTitle) },
-                        onMore = { onTrackMenu(track) },
-                    )
-                }
-            }
-        }
-        return
-    }
+    val drillVisible = openLocalAlbum != null || openLocalArtist != null
 
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(colors.canvas)
+            .clickable(
+                indication = null,
+                interactionSource = remember { MutableInteractionSource() },
+            ) {},
+    ) {
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -264,7 +246,10 @@ fun GlobalSearchScreen(
                 .padding(start = 6.dp, end = 14.dp, top = 8.dp, bottom = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            IconButton(onClick = onBack) {
+            IconButton(
+                onClick = onBack,
+                modifier = Modifier.pressScale(0.90f),
+            ) {
                 Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = stringResource(R.string.common_back), tint = colors.textPrimary)
             }
             OutlinedTextField(
@@ -285,7 +270,13 @@ fun GlobalSearchScreen(
                     Icon(Icons.Rounded.Search, contentDescription = null, tint = colors.accent, modifier = Modifier.size(20.dp))
                 },
                 trailingIcon = {
-                    if (query.isNotEmpty()) {
+                    AnimatedVisibility(
+                        visible = query.isNotEmpty(),
+                        enter = scaleIn(initialScale = 0.75f, animationSpec = tween(160, easing = SonifyMotion.DecelEasing)) +
+                            fadeIn(tween(140)),
+                        exit = scaleOut(targetScale = 0.75f, animationSpec = tween(120)) +
+                            fadeOut(tween(110)),
+                    ) {
                         IconButton(onClick = { query = "" }) {
                             Icon(Icons.Rounded.Close, contentDescription = stringResource(R.string.common_clear), tint = colors.textSecondary, modifier = Modifier.size(18.dp))
                         }
@@ -310,7 +301,18 @@ fun GlobalSearchScreen(
             )
         }
 
-        if (query.trim().isEmpty()) {
+        AnimatedContent(
+            targetState = query.trim().isEmpty(),
+            transitionSpec = {
+                val easing = SonifyMotion.DecelEasing
+                (fadeIn(tween(220, easing = easing)) +
+                    slideInVertically(tween(220, easing = easing)) { 24 }) togetherWith
+                    fadeOut(tween(160, easing = easing))
+            },
+            label = "search_empty_results_switch",
+            modifier = Modifier.weight(1f),
+        ) { isEmptyQuery ->
+        if (isEmptyQuery) {
             // 空态：最近搜索历史 + 快捷探索胶囊
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
@@ -328,6 +330,7 @@ fun GlobalSearchScreen(
                                 Text(stringResource(R.string.search_recent_title), fontSize = 13.sp, fontWeight = FontWeight.Bold, color = colors.textSecondary)
                                 Row(
                                     modifier = Modifier
+                                        .pressScale(0.94f)
                                         .clip(RoundedCornerShape(8.dp))
                                         .clickable { onClearSearchHistory() }
                                         .padding(horizontal = 6.dp, vertical = 3.dp),
@@ -348,6 +351,7 @@ fun GlobalSearchScreen(
                                 searchHistory.forEach { term ->
                                     Row(
                                         modifier = Modifier
+                                            .pressScale(0.94f)
                                             .clip(RoundedCornerShape(999.dp))
                                             .background(colors.surface2)
                                             .border(1.dp, colors.hairline, RoundedCornerShape(999.dp))
@@ -424,6 +428,7 @@ fun GlobalSearchScreen(
                 }
             }
         } else {
+            Column(modifier = Modifier.fillMaxSize()) {
             val remoteSongs = remember(remoteResult, activeSubsonicServer?.id) {
                 val srvId = activeSubsonicServer?.id ?: return@remember emptyList()
                 remoteResult?.songs.orEmpty().map { it.toTrackEntity(srvId) }
@@ -459,11 +464,26 @@ fun GlobalSearchScreen(
                     }
                     val sel = category == cat
                     val catLabel = stringResource(cat.labelRes)
+                    val chipBg by animateColorAsState(
+                        targetValue = if (sel) colors.accent else colors.surface2,
+                        animationSpec = tween(180, easing = SonifyMotion.DecelEasing),
+                        label = "search_cat_bg",
+                    )
+                    val chipFg by animateColorAsState(
+                        targetValue = if (sel) colors.onAccent else colors.textPrimary,
+                        animationSpec = tween(180, easing = SonifyMotion.DecelEasing),
+                        label = "search_cat_fg",
+                    )
                     Row(
                         modifier = Modifier
+                            .pressScale(0.94f)
                             .clip(RoundedCornerShape(999.dp))
-                            .background(if (sel) colors.accent else colors.surface2)
-                            .clickable { category = cat }
+                            .background(chipBg)
+                            .clickable {
+                                keyboardController?.hide()
+                                focusManager.clearFocus()
+                                category = cat
+                            }
                             .padding(horizontal = 12.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
@@ -471,7 +491,7 @@ fun GlobalSearchScreen(
                             text = if (count > 0 && cat != SearchCategory.ALL) "$catLabel $count" else catLabel,
                             fontSize = 12.sp,
                             fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium,
-                            color = if (sel) colors.onAccent else colors.textPrimary,
+                            color = chipFg,
                         )
                     }
                 }
@@ -494,6 +514,12 @@ fun GlobalSearchScreen(
                     }
                 }
             } else {
+                AnimatedContent(
+                    targetState = category,
+                    transitionSpec = { sonifyTabCrossfadeSpec() },
+                    label = "search_cat_content",
+                    modifier = Modifier.weight(1f),
+                ) { activeCategory ->
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(bottom = bottomPadding + 24.dp),
@@ -501,37 +527,41 @@ fun GlobalSearchScreen(
                     val tokens = localResult.tokens
 
                     // 1. 本地歌曲
-                    if ((category == SearchCategory.ALL || category == SearchCategory.SONGS) && localResult.songs.isNotEmpty()) {
-                        val slice = if (category == SearchCategory.ALL) localResult.songs.take(5) else localResult.songs
+                    if ((activeCategory == SearchCategory.ALL || activeCategory == SearchCategory.SONGS) && localResult.songs.isNotEmpty()) {
+                        val slice = if (activeCategory == SearchCategory.ALL) localResult.songs.take(5) else localResult.songs
                         item(key = "sec_songs") {
                             SearchSectionHeader(
                                 title = stringResource(R.string.search_sec_local_songs, localResult.songs.size),
-                                showMore = category == SearchCategory.ALL && localResult.songs.size > 5,
+                                showMore = activeCategory == SearchCategory.ALL && localResult.songs.size > 5,
                                 onShowMore = { category = SearchCategory.SONGS },
                             )
                         }
                         itemsIndexed(slice, key = { _, t -> "song_${t.path}" }) { idx, track ->
-                            SearchSongRow(
-                                track = track,
-                                tokens = tokens,
-                                isCurrent = currentTrackPath == track.path,
-                                isRemote = false,
-                                onClick = {
-                                    commitQuery(query)
-                                    onPlayTracks(localResult.songs, idx, context.getString(R.string.search_queue_label, query.trim()))
-                                },
-                                onMore = { onTrackMenu(track) },
-                            )
+                            val isCur = currentTrackPath == track.path
+                            Box(modifier = Modifier.animateItem()) {
+                                SearchSongRow(
+                                    track = track,
+                                    tokens = tokens,
+                                    isCurrent = isCur,
+                                    isPlaying = isPlaying && isCur,
+                                    isRemote = false,
+                                    onClick = {
+                                        commitQuery(query)
+                                        onPlayTracks(localResult.songs, idx, context.getString(R.string.search_queue_label, query.trim()))
+                                    },
+                                    onMore = { onTrackMenu(track) },
+                                )
+                            }
                         }
                     }
 
                     // 2. 专辑
-                    if ((category == SearchCategory.ALL || category == SearchCategory.ALBUMS) && localResult.albums.isNotEmpty()) {
-                        val slice = if (category == SearchCategory.ALL) localResult.albums.take(4) else localResult.albums
+                    if ((activeCategory == SearchCategory.ALL || activeCategory == SearchCategory.ALBUMS) && localResult.albums.isNotEmpty()) {
+                        val slice = if (activeCategory == SearchCategory.ALL) localResult.albums.take(4) else localResult.albums
                         item(key = "sec_albums") {
                             SearchSectionHeader(
                                 title = stringResource(R.string.search_sec_albums, localResult.albums.size),
-                                showMore = category == SearchCategory.ALL && localResult.albums.size > 4,
+                                showMore = activeCategory == SearchCategory.ALL && localResult.albums.size > 4,
                                 onShowMore = { category = SearchCategory.ALBUMS },
                             )
                         }
@@ -539,6 +569,8 @@ fun GlobalSearchScreen(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .animateItem()
+                                    .pressScale(0.985f)
                                     .clickable {
                                         commitQuery(query)
                                         openLocalAlbum = alb
@@ -557,12 +589,12 @@ fun GlobalSearchScreen(
                     }
 
                     // 3. 艺术家
-                    if ((category == SearchCategory.ALL || category == SearchCategory.ARTISTS) && localResult.artists.isNotEmpty()) {
-                        val slice = if (category == SearchCategory.ALL) localResult.artists.take(4) else localResult.artists
+                    if ((activeCategory == SearchCategory.ALL || activeCategory == SearchCategory.ARTISTS) && localResult.artists.isNotEmpty()) {
+                        val slice = if (activeCategory == SearchCategory.ALL) localResult.artists.take(4) else localResult.artists
                         item(key = "sec_artists") {
                             SearchSectionHeader(
                                 title = stringResource(R.string.search_sec_artists, localResult.artists.size),
-                                showMore = category == SearchCategory.ALL && localResult.artists.size > 4,
+                                showMore = activeCategory == SearchCategory.ALL && localResult.artists.size > 4,
                                 onShowMore = { category = SearchCategory.ARTISTS },
                             )
                         }
@@ -570,6 +602,8 @@ fun GlobalSearchScreen(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .animateItem()
+                                    .pressScale(0.985f)
                                     .clickable {
                                         commitQuery(query)
                                         openLocalArtist = art
@@ -596,12 +630,12 @@ fun GlobalSearchScreen(
                     }
 
                     // 4. 自建歌单
-                    if ((category == SearchCategory.ALL || category == SearchCategory.PLAYLISTS) && localResult.playlists.isNotEmpty()) {
-                        val slice = if (category == SearchCategory.ALL) localResult.playlists.take(4) else localResult.playlists
+                    if ((activeCategory == SearchCategory.ALL || activeCategory == SearchCategory.PLAYLISTS) && localResult.playlists.isNotEmpty()) {
+                        val slice = if (activeCategory == SearchCategory.ALL) localResult.playlists.take(4) else localResult.playlists
                         item(key = "sec_playlists") {
                             SearchSectionHeader(
                                 title = stringResource(R.string.search_sec_playlists, localResult.playlists.size),
-                                showMore = category == SearchCategory.ALL && localResult.playlists.size > 4,
+                                showMore = activeCategory == SearchCategory.ALL && localResult.playlists.size > 4,
                                 onShowMore = { category = SearchCategory.PLAYLISTS },
                             )
                         }
@@ -609,6 +643,8 @@ fun GlobalSearchScreen(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .animateItem()
+                                    .pressScale(0.985f)
                                     .clickable {
                                         commitQuery(query)
                                         onOpenLocalPlaylist(pl)
@@ -632,7 +668,7 @@ fun GlobalSearchScreen(
                     }
 
                     // 5. Subsonic 远程曲库
-                    if (activeSubsonicServer != null && (category == SearchCategory.ALL || category == SearchCategory.REMOTE)) {
+                    if (activeSubsonicServer != null && (activeCategory == SearchCategory.ALL || activeCategory == SearchCategory.REMOTE)) {
                         if (isSearchingRemote) {
                             item(key = "sec_remote_loading") {
                                 Row(
@@ -650,29 +686,35 @@ fun GlobalSearchScreen(
                             item(key = "sec_remote") {
                                 SearchSectionHeader(
                                     title = stringResource(R.string.search_sec_remote, activeSubsonicServer.name, remoteSongs.size + remoteAlbums.size),
-                                    showMore = category == SearchCategory.ALL && (remoteSongs.size + remoteAlbums.size) > 4,
+                                    showMore = activeCategory == SearchCategory.ALL && (remoteSongs.size + remoteAlbums.size) > 4,
                                     onShowMore = { category = SearchCategory.REMOTE },
                                 )
                             }
-                            val rSongs = if (category == SearchCategory.ALL) remoteSongs.take(4) else remoteSongs
+                            val rSongs = if (activeCategory == SearchCategory.ALL) remoteSongs.take(4) else remoteSongs
                             itemsIndexed(rSongs, key = { _, t -> "rem_${t.path}" }) { idx, track ->
-                                SearchSongRow(
-                                    track = track,
-                                    tokens = tokens,
-                                    isCurrent = currentTrackPath == track.path,
-                                    isRemote = true,
-                                    onClick = {
-                                        commitQuery(query)
-                                        onPlayTracks(remoteSongs, idx, context.getString(R.string.search_remote_queue_label, query.trim()))
-                                    },
-                                    onMore = { onTrackMenu(track) },
-                                )
+                                val isCur = currentTrackPath == track.path
+                                Box(modifier = Modifier.animateItem()) {
+                                    SearchSongRow(
+                                        track = track,
+                                        tokens = tokens,
+                                        isCurrent = isCur,
+                                        isPlaying = isPlaying && isCur,
+                                        isRemote = true,
+                                        onClick = {
+                                            commitQuery(query)
+                                            onPlayTracks(remoteSongs, idx, context.getString(R.string.search_remote_queue_label, query.trim()))
+                                        },
+                                        onMore = { onTrackMenu(track) },
+                                    )
+                                }
                             }
-                            val rAlbums = if (category == SearchCategory.ALL) remoteAlbums.take(2) else remoteAlbums
+                            val rAlbums = if (activeCategory == SearchCategory.ALL) remoteAlbums.take(2) else remoteAlbums
                             items(rAlbums, key = { "ralb_${it.id}" }) { alb ->
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
+                                        .animateItem()
+                                        .pressScale(0.985f)
                                         .clickable {
                                             commitQuery(query)
                                             onOpenRemoteAlbum(alb)
@@ -692,12 +734,12 @@ fun GlobalSearchScreen(
                     }
 
                     // 6. 歌词搜歌
-                    if ((category == SearchCategory.ALL || category == SearchCategory.LYRICS) && lyricHits.isNotEmpty()) {
-                        val slice = if (category == SearchCategory.ALL) lyricHits.take(4) else lyricHits
+                    if ((activeCategory == SearchCategory.ALL || activeCategory == SearchCategory.LYRICS) && lyricHits.isNotEmpty()) {
+                        val slice = if (activeCategory == SearchCategory.ALL) lyricHits.take(4) else lyricHits
                         item(key = "sec_lyrics") {
                             SearchSectionHeader(
                                 title = stringResource(R.string.search_sec_lyrics, lyricHits.size),
-                                showMore = category == SearchCategory.ALL && lyricHits.size > 4,
+                                showMore = activeCategory == SearchCategory.ALL && lyricHits.size > 4,
                                 onShowMore = { category = SearchCategory.LYRICS },
                             )
                         }
@@ -705,6 +747,8 @@ fun GlobalSearchScreen(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .animateItem()
+                                    .pressScale(0.985f)
                                     .clickable {
                                         commitQuery(query)
                                         onPlayLyricHit(hit.track, hit.timeMs)
@@ -737,8 +781,94 @@ fun GlobalSearchScreen(
                         }
                     }
                 }
+                }
+            }
             }
         }
+        }
+    }
+
+    // 二级钻取叠加页（右侧滑入/滑出，保留搜索关键词与滚动位置）
+    AnimatedVisibility(
+        visible = drillVisible,
+        enter = slideInHorizontally(tween(SonifyMotion.PageTransitionMs, easing = SonifyMotion.DecelEasing)) { it / 4 } +
+            fadeIn(tween(220, easing = SonifyMotion.DecelEasing)),
+        exit = slideOutHorizontally(tween(SonifyMotion.SheetExitDurationMs, easing = SonifyMotion.DecelEasing)) { it / 4 } +
+            fadeOut(tween(160)),
+    ) {
+        val drillAlbum = openLocalAlbum ?: lastDrillAlbum
+        val drillArtist = openLocalArtist ?: lastDrillArtist
+        if (drillAlbum != null || drillArtist != null) {
+            val headerTitle = drillAlbum?.title ?: drillArtist!!.name
+            val headerSub = drillAlbum?.artist ?: stringResource(R.string.common_local_tracks_count, drillArtist!!.tracks.size)
+            val drillTracks = drillAlbum?.tracks ?: drillArtist!!.tracks
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(colors.canvas)
+                    .clickable(
+                        indication = null,
+                        interactionSource = remember { MutableInteractionSource() },
+                    ) {},
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 8.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    IconButton(
+                        onClick = {
+                            openLocalAlbum = null
+                            openLocalArtist = null
+                        },
+                        modifier = Modifier.pressScale(0.90f),
+                    ) {
+                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = stringResource(R.string.search_back_to_search), tint = colors.textPrimary)
+                    }
+                    Column(Modifier.weight(1f)) {
+                        Text(headerTitle, fontSize = 17.sp, fontWeight = FontWeight.Bold, color = colors.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(headerSub, fontSize = 12.sp, color = colors.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    Row(
+                        modifier = Modifier
+                            .padding(end = 8.dp)
+                            .pressScale(0.94f)
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(colors.accent)
+                            .clickable {
+                                if (drillTracks.isNotEmpty()) onPlayTracks(drillTracks, 0, headerTitle)
+                            }
+                            .padding(horizontal = 14.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(Icons.Rounded.PlayArrow, contentDescription = null, tint = colors.onAccent, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(3.dp))
+                        Text(stringResource(R.string.common_play), fontSize = 12.sp, fontWeight = FontWeight.Bold, color = colors.onAccent)
+                    }
+                }
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(bottom = bottomPadding + 20.dp),
+                ) {
+                    itemsIndexed(drillTracks, key = { _, t -> t.path }) { idx, track ->
+                        val isCur = currentTrackPath == track.path
+                        Box(modifier = Modifier.animateItem()) {
+                            SearchSongRow(
+                                track = track,
+                                tokens = emptyList(),
+                                isCurrent = isCur,
+                                isPlaying = isPlaying && isCur,
+                                isRemote = false,
+                                onClick = { onPlayTracks(drillTracks, idx, headerTitle) },
+                                onMore = { onTrackMenu(track) },
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
     }
 }
 
@@ -774,14 +904,27 @@ private fun SearchSongRow(
     track: TrackEntity,
     tokens: List<String>,
     isCurrent: Boolean,
+    isPlaying: Boolean = false,
     isRemote: Boolean,
     onClick: () -> Unit,
     onMore: () -> Unit,
 ) {
     val colors = LocalHiFiColors.current
+    val rowBg by animateColorAsState(
+        targetValue = if (isCurrent) colors.accent.copy(alpha = 0.06f) else Color.Transparent,
+        animationSpec = tween(220, easing = SonifyMotion.DecelEasing),
+        label = "search_row_bg",
+    )
+    val titleColor by animateColorAsState(
+        targetValue = if (isCurrent) colors.accent else colors.textPrimary,
+        animationSpec = tween(220, easing = SonifyMotion.DecelEasing),
+        label = "search_row_fg",
+    )
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .pressScale(0.985f)
+            .background(rowBg)
             .clickable { onClick() }
             .padding(start = 16.dp, end = 6.dp, top = 7.dp, bottom = 7.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -790,6 +933,15 @@ private fun SearchSongRow(
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
+                if (isCurrent) {
+                    PlayingEqualizerIndicator(
+                        isPlaying = isPlaying,
+                        color = colors.accent,
+                        modifier = Modifier
+                            .padding(end = 6.dp)
+                            .size(12.dp),
+                    )
+                }
                 if (isRemote) {
                     Icon(Icons.Rounded.Cloud, contentDescription = null, tint = colors.exclusiveGreen, modifier = Modifier.size(13.dp))
                     Spacer(Modifier.width(4.dp))
@@ -799,7 +951,7 @@ private fun SearchSongRow(
                     tokens = tokens,
                     fontSize = 14.sp,
                     fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Medium,
-                    baseColor = if (isCurrent) colors.accent else colors.textPrimary,
+                    baseColor = titleColor,
                     highlightColor = colors.accent,
                 )
             }
@@ -893,6 +1045,7 @@ private fun QuickExploreCard(
     val colors = LocalHiFiColors.current
     Row(
         modifier = modifier
+            .pressScale(0.95f)
             .clip(RoundedCornerShape(14.dp))
             .background(colors.surface1)
             .border(1.dp, colors.hairline, RoundedCornerShape(14.dp))

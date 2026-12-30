@@ -185,7 +185,7 @@ data class AppSettings(
     val accentStyle: AccentStyle = AccentStyle.VINYL_GOLD,
     val ambientBackground: Boolean = true,
     val immersiveMusicMode: Boolean = true,
-    val immersiveScope: ImmersiveScope = ImmersiveScope.PLAYER_AND_LOCKSCREEN,
+    val immersiveScope: ImmersiveScope = ImmersiveScope.GLOBAL,
     val immersiveHideStatusBar: Boolean = true,
     val immersiveHideNavBar: Boolean = true,
     val immersiveKeepScreenOn: Boolean = false,
@@ -278,7 +278,7 @@ class UserPreferences(private val context: Context) {
         val ACCENT_STYLE = stringPreferencesKey("accent_style")
         val AMBIENT_BG = booleanPreferencesKey("ambient_bg")
         val IMMERSIVE_MODE = booleanPreferencesKey("immersive_music_mode")
-        val IMMERSIVE_SCOPE = stringPreferencesKey("immersive_scope")
+        val IMMERSIVE_SCOPE = stringPreferencesKey("immersive_scope_v2")
         val IMMERSIVE_HIDE_STATUS = booleanPreferencesKey("immersive_hide_status_bar")
         val IMMERSIVE_HIDE_NAV = booleanPreferencesKey("immersive_hide_nav_bar")
         val IMMERSIVE_KEEP_SCREEN_ON = booleanPreferencesKey("immersive_keep_screen_on")
@@ -392,7 +392,7 @@ class UserPreferences(private val context: Context) {
                 immersiveMusicMode = p[Keys.IMMERSIVE_MODE] ?: true,
                 immersiveScope = p[Keys.IMMERSIVE_SCOPE]?.let {
                     runCatching { ImmersiveScope.valueOf(it) }.getOrNull()
-                } ?: ImmersiveScope.PLAYER_AND_LOCKSCREEN,
+                } ?: ImmersiveScope.GLOBAL,
                 immersiveHideStatusBar = p[Keys.IMMERSIVE_HIDE_STATUS] ?: true,
                 immersiveHideNavBar = p[Keys.IMMERSIVE_HIDE_NAV] ?: true,
                 immersiveKeepScreenOn = p[Keys.IMMERSIVE_KEEP_SCREEN_ON] ?: false,

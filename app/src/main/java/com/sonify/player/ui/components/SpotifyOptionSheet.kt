@@ -1,5 +1,7 @@
 package com.sonify.player.ui.components
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -17,6 +19,7 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
@@ -25,6 +28,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.sonify.player.R
 import com.sonify.player.ui.theme.LocalHiFiColors
+import com.sonify.player.ui.theme.sonifyBottomSheetWindowInsets
 
 data class SheetOption<T>(
     val value: T,
@@ -53,8 +57,10 @@ fun <T> SpotifyOptionSheet(
         containerColor = colors.surface1,
         contentColor = colors.textPrimary,
         shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
+        contentWindowInsets = { sonifyBottomSheetWindowInsets() },
     ) {
         BindDialogVolumeControl()
+        SonifySheetContainer {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -71,9 +77,15 @@ fun <T> SpotifyOptionSheet(
 
             options.forEach { opt ->
                 val isSelected = opt.value == selected
+                val textTint by animateColorAsState(
+                    targetValue = if (isSelected) colors.accent else colors.textPrimary,
+                    animationSpec = tween(180, easing = SonifyMotion.DecelEasing),
+                    label = "opt_tint",
+                )
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .pressScale(0.98f)
                         .clickable {
                             onSelect(opt.value)
                             onDismiss()
@@ -86,7 +98,7 @@ fun <T> SpotifyOptionSheet(
                             text = opt.title,
                             fontSize = 15.sp,
                             fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
-                            color = if (isSelected) colors.accent else colors.textPrimary,
+                            color = textTint,
                         )
                         if (!opt.subtitle.isNullOrBlank()) {
                             Spacer(Modifier.height(2.dp))
@@ -107,6 +119,7 @@ fun <T> SpotifyOptionSheet(
                     }
                 }
             }
+        }
         }
     }
 }

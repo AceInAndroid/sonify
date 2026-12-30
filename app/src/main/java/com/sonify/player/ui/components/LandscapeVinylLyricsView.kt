@@ -5,14 +5,17 @@ import android.os.Build
 import android.os.SystemClock
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -49,11 +52,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Favorite
-import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.FileOpen
-import androidx.compose.material.icons.rounded.Pause
-import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.ScreenRotation
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SkipNext
@@ -92,6 +91,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
@@ -128,6 +128,7 @@ fun LandscapeVinylLyricsView(
     lyricsState: LyricsUiState,
     settings: AppSettings,
     ambientPalette: AmbientPalette,
+    isExitingToPortrait: Boolean = false,
     onExitLandscape: () -> Unit,
     onTogglePlayPause: () -> Unit,
     onSkipPrev: () -> Unit,
@@ -234,6 +235,31 @@ fun LandscapeVinylLyricsView(
     val lineMult = settings.lyricsLineSpacing.lineHeightMultiplier
 
     var vinylSwipeDrag by remember { mutableFloatStateOf(0f) }
+    val dampedVinylDragX by animateFloatAsState(
+        targetValue = SonifyMotion.elasticDragOffset(vinylSwipeDrag, maxVisualPx = 68f, resistance = 0.5f),
+        animationSpec = SonifyMotion.snappySpring(),
+        label = "ls_vinyl_drag_x",
+    )
+
+    val enterAnim = remember { Animatable(0f) }
+    LaunchedEffect(Unit) {
+        delay(32)
+        enterAnim.animateTo(
+            targetValue = 1f,
+            animationSpec = tween(SonifyMotion.LandscapeEntranceDurationMs, easing = SonifyMotion.DecelEasing),
+        )
+    }
+    val exitProgress by animateFloatAsState(
+        targetValue = if (isExitingToPortrait) 1f else 0f,
+        animationSpec = tween(SonifyMotion.OrientationTransitionLeadOutMs, easing = SonifyMotion.DecelEasing),
+        label = "ls_exit_progress",
+    )
+    val em = SonifyMotion.landscapeEntranceMetrics(enterAnim.value)
+    val exitAlpha = 1f - exitProgress
+    val density = LocalDensity.current
+    val discEnterPx = with(density) { em.discOffsetFraction * 120.dp.toPx() + exitProgress * 84.dp.toPx() }
+    val lyricsEnterPx = with(density) { em.lyricsOffsetFraction * 32.dp.toPx() - exitProgress * 28.dp.toPx() }
+    val utilityOffsetYPx = with(density) { (1f - em.utilityAlpha) * (-12.dp.toPx()) - exitProgress * 10.dp.toPx() }
 
     BoxWithConstraints(
         modifier = modifier
@@ -250,7 +276,11 @@ fun LandscapeVinylLyricsView(
         val discOffsetY = -maxHeight * 0.03f
 
         // 1. 纯黑曜石氛围底 + 仅环绕右侧黑胶缘的低饱和光晕
-        Canvas(modifier = Modifier.fillMaxSize()) {
+        Canvas(
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer { alpha = em.discAlpha * exitAlpha }
+        ) {
             val w = size.width
             val h = size.height
             drawRect(color = Color(0xFF050608))
@@ -277,7 +307,9 @@ fun LandscapeVinylLyricsView(
             accentColor = vinylAccent,
             isPlaying = playback.isPlaying,
             enabled = settings.lyricsAmbientParticles,
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer { alpha = em.discAlpha * exitAlpha },
         )
 
         // 3. 右侧半露超大旋转黑胶唱片（支持轻点播放/暂停与左右滑动切歌）
@@ -285,6 +317,13 @@ fun LandscapeVinylLyricsView(
             modifier = Modifier
                 .align(Alignment.CenterEnd)
                 .offset(x = discOffsetX, y = discOffsetY)
+                .graphicsLayer {
+                    translationX = dampedVinylDragX + discEnterPx
+                    val sc = em.discScale * (1f - 0.06f * exitProgress)
+                    scaleX = sc
+                    scaleY = sc
+                    alpha = em.discAlpha * exitAlpha
+                }
                 .pointerInput(track.path) {
                     detectTapGestures { onTogglePlayPause() }
                 }
@@ -297,6 +336,7 @@ fun LandscapeVinylLyricsView(
                             else if (vinylSwipeDrag > 90f) onSkipPrev()
                             vinylSwipeDrag = 0f
                         },
+                        onDragCancel = { vinylSwipeDrag = 0f },
                     )
                 },
         ) {
@@ -317,6 +357,10 @@ fun LandscapeVinylLyricsView(
                 .align(Alignment.CenterStart)
                 .fillMaxWidth(0.54f)
                 .fillMaxHeight()
+                .graphicsLayer {
+                    translationX = lyricsEnterPx
+                    alpha = em.lyricsAlpha * exitAlpha
+                }
                 .displayCutoutPadding()
                 .padding(start = 24.dp, end = 16.dp, top = 14.dp, bottom = 14.dp),
         ) {
@@ -340,15 +384,24 @@ fun LandscapeVinylLyricsView(
                     )
                 }
                 Spacer(Modifier.width(4.dp))
-                Text(
-                    text = "${track.title} - ${track.artist}",
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = Color.White.copy(alpha = 0.78f),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+                AnimatedContent(
+                    targetState = track.path,
+                    transitionSpec = {
+                        fadeIn(tween(220, easing = SonifyMotion.DecelEasing)) togetherWith
+                            fadeOut(tween(150))
+                    },
+                    label = "ls_track_title",
                     modifier = Modifier.weight(1f),
-                )
+                ) {
+                    Text(
+                        text = "${track.title} - ${track.artist}",
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = Color.White.copy(alpha = 0.78f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
 
             // 中部左对齐聚焦同步歌词
@@ -604,7 +657,9 @@ fun LandscapeVinylLyricsView(
                 ) {
                     IconButton(
                         onClick = onSkipPrev,
-                        modifier = Modifier.size(40.dp),
+                        modifier = Modifier
+                            .size(40.dp)
+                            .pressScale(0.88f),
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.SkipPrevious,
@@ -617,21 +672,24 @@ fun LandscapeVinylLyricsView(
                         modifier = Modifier
                             .width(66.dp)
                             .height(40.dp)
+                            .pressScale(0.91f)
                             .clip(RoundedCornerShape(999.dp))
                             .background(vinylAccent)
                             .clickable { onTogglePlayPause() },
                         contentAlignment = Alignment.Center,
                     ) {
-                        Icon(
-                            imageVector = if (playback.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                            contentDescription = stringResource(if (playback.isPlaying) R.string.common_pause else R.string.common_play),
+                        AnimatedPlayPauseIcon(
+                            isPlaying = playback.isPlaying,
                             tint = Color(0xFF07080C),
-                            modifier = Modifier.size(26.dp),
+                            size = 26.dp,
+                            contentDescription = stringResource(if (playback.isPlaying) R.string.common_pause else R.string.common_play),
                         )
                     }
                     IconButton(
                         onClick = onSkipNext,
-                        modifier = Modifier.size(40.dp),
+                        modifier = Modifier
+                            .size(40.dp)
+                            .pressScale(0.88f),
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.SkipNext,
@@ -644,17 +702,15 @@ fun LandscapeVinylLyricsView(
 
                 Spacer(Modifier.weight(1f))
 
-                IconButton(
+                AnimatedFavoriteButton(
+                    isFavorite = track.isFavorite,
+                    activeTint = vinylAccent,
+                    inactiveTint = Color.White.copy(alpha = 0.72f),
+                    iconSize = 24.dp,
+                    contentDescription = stringResource(R.string.player_favorite),
                     onClick = { onToggleFavorite(track) },
                     modifier = Modifier.size(40.dp),
-                ) {
-                    Icon(
-                        imageVector = if (track.isFavorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-                        contentDescription = stringResource(R.string.player_favorite),
-                        tint = if (track.isFavorite) vinylAccent else Color.White.copy(alpha = 0.68f),
-                        modifier = Modifier.size(24.dp),
-                    )
-                }
+                )
             }
         }
 
@@ -662,6 +718,10 @@ fun LandscapeVinylLyricsView(
         Row(
             modifier = Modifier
                 .align(Alignment.TopEnd)
+                .graphicsLayer {
+                    translationY = utilityOffsetYPx
+                    alpha = em.utilityAlpha * exitAlpha
+                }
                 .displayCutoutPadding()
                 .padding(top = 14.dp, end = 18.dp)
                 .clip(RoundedCornerShape(999.dp))
@@ -731,8 +791,8 @@ fun LandscapeVinylLyricsView(
         // 6. 右侧滑出紧凑氛围样式抽屉（支持实时开关黑胶染色、微尘粒子、歌词高亮与在线搜词）
         AnimatedVisibility(
             visible = showStyleDrawer,
-            enter = slideInHorizontally(tween(240)) { it } + fadeIn(tween(180)),
-            exit = slideOutHorizontally(tween(200)) { it } + fadeOut(tween(160)),
+            enter = sonifyDrawerSlideInRight(),
+            exit = sonifyDrawerSlideOutRight(),
             modifier = Modifier
                 .align(Alignment.CenterEnd)
                 .fillMaxHeight()
@@ -786,6 +846,7 @@ private fun LandscapeUtilityIcon(
     Box(
         modifier = Modifier
             .size(38.dp)
+            .pressScale(0.90f)
             .clip(CircleShape)
             .clickable { onClick() },
         contentAlignment = Alignment.Center,
@@ -915,10 +976,21 @@ private fun LandscapeStyleDrawer(
                             }
                         )
                         val selected = settings.lyricsHighlightStyle == hl
+                        val chipBg by animateColorAsState(
+                            targetValue = if (selected) accentColor else Color.White.copy(alpha = 0.08f),
+                            animationSpec = tween(180, easing = SonifyMotion.DecelEasing),
+                            label = "ls_hl_bg",
+                        )
+                        val chipFg by animateColorAsState(
+                            targetValue = if (selected) Color(0xFF07080C) else Color.White,
+                            animationSpec = tween(180, easing = SonifyMotion.DecelEasing),
+                            label = "ls_hl_fg",
+                        )
                         Box(
                             modifier = Modifier
+                                .pressScale(0.94f)
                                 .clip(RoundedCornerShape(8.dp))
-                                .background(if (selected) accentColor else Color.White.copy(alpha = 0.08f))
+                                .background(chipBg)
                                 .clickable { actions.onChangeHighlightStyle(hl) }
                                 .padding(horizontal = 10.dp, vertical = 6.dp),
                         ) {
@@ -926,7 +998,7 @@ private fun LandscapeStyleDrawer(
                                 text = lbl,
                                 fontSize = 11.sp,
                                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                color = if (selected) Color(0xFF07080C) else Color.White,
+                                color = chipFg,
                             )
                         }
                     }
@@ -937,6 +1009,7 @@ private fun LandscapeStyleDrawer(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .pressScale(0.96f)
                     .clip(RoundedCornerShape(10.dp))
                     .background(Color.White.copy(alpha = 0.08f))
                     .clickable { onOpenSearch() }

@@ -67,6 +67,8 @@ import com.sonify.player.R
 import com.sonify.player.data.SubsonicServerEntity
 import com.sonify.player.ui.AccountActionState
 import com.sonify.player.ui.theme.LocalHiFiColors
+import com.sonify.player.ui.theme.sonifyBottomSheetWindowInsets
+import com.sonify.player.ui.theme.sonifyNavBarPadding
 
 /**
  * Subsonic / OpenSubsonic 多服务器账号登录与管理弹窗（Spotify Dark 风格）：
@@ -146,12 +148,14 @@ fun SubsonicAccountsSheet(
         sheetState = sheetState,
         containerColor = colors.surface1,
         contentColor = colors.textPrimary,
+        contentWindowInsets = { sonifyBottomSheetWindowInsets() },
     ) {
         BindDialogVolumeControl()
+        SonifySheetContainer {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .navigationBarsPadding()
+                .sonifyNavBarPadding(hiddenBottomDp = 0.dp)
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp, vertical = 4.dp)
                 .padding(bottom = 24.dp),
@@ -188,6 +192,7 @@ fun SubsonicAccountsSheet(
                 if (!showForm) {
                     Row(
                         modifier = Modifier
+                            .pressScale(0.94f)
                             .clip(RoundedCornerShape(999.dp))
                             .background(colors.accent)
                             .clickable { openAddForm() }
@@ -258,6 +263,7 @@ fun SubsonicAccountsSheet(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(vertical = 5.dp)
+                                .pressScale(0.97f)
                                 .clip(RoundedCornerShape(12.dp))
                                 .background(if (srv.isActive) colors.surface2 else colors.canvas.copy(alpha = 0.55f))
                                 .border(
@@ -642,6 +648,7 @@ fun SubsonicAccountsSheet(
                     }
                 }
             }
+        }
         }
     }
 
