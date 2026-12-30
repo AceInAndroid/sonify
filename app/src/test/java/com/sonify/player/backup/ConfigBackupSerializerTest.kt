@@ -3,6 +3,7 @@ package com.sonify.player.backup
 import com.sonify.player.data.AccentStyle
 import com.sonify.player.data.AppSettings
 import com.sonify.player.data.DarkCanvasStyle
+import com.sonify.player.data.LyricsBackdropStyle
 import com.sonify.player.data.LyricsHighlightStyle
 import com.sonify.player.data.StreamQuality
 import com.sonify.player.i18n.AppLanguage
@@ -30,6 +31,9 @@ class ConfigBackupSerializerTest {
                 darkCanvasStyle = DarkCanvasStyle.OLED_BLACK,
                 accentStyle = AccentStyle.SPOTIFY_GREEN,
                 lyricsHighlightStyle = LyricsHighlightStyle.PROGRESSIVE_SWEEP,
+                lyricsBackdropStyle = LyricsBackdropStyle.VINYL_NOIR,
+                lyricsAmbientParticles = false,
+                landscapeVinylTint = false,
                 lyricsFontSizeSp = 26,
                 subsonicWifiQuality = StreamQuality.RAW,
                 subsonicCellularQuality = StreamQuality.OPUS_192,
@@ -62,6 +66,9 @@ class ConfigBackupSerializerTest {
         assertEquals(AppLanguage.EN, decodedPlain.settings.appLanguage)
         assertEquals(DarkCanvasStyle.OLED_BLACK, decodedPlain.settings.darkCanvasStyle)
         assertEquals(AccentStyle.SPOTIFY_GREEN, decodedPlain.settings.accentStyle)
+        assertEquals(LyricsBackdropStyle.VINYL_NOIR, decodedPlain.settings.lyricsBackdropStyle)
+        assertFalse(decodedPlain.settings.lyricsAmbientParticles)
+        assertFalse(decodedPlain.settings.landscapeVinylTint)
         assertEquals(26, decodedPlain.settings.lyricsFontSizeSp)
         assertEquals(65, decodedPlain.settings.maxVolumeLimitPercent)
         assertEquals(20, decodedPlain.settings.safeStartupPercent)
@@ -98,5 +105,8 @@ class ConfigBackupSerializerTest {
         assertEquals(100, decoded.settings.safeStartupPercent)
         assertEquals(DarkCanvasStyle.SPOTIFY_CHARCOAL, decoded.settings.darkCanvasStyle)
         assertEquals(AppLanguage.SYSTEM, decoded.settings.appLanguage)
+        assertEquals(LyricsBackdropStyle.VINYL_NOIR, decoded.settings.lyricsBackdropStyle)
+        assertTrue(decoded.settings.lyricsAmbientParticles)
+        assertTrue(decoded.settings.landscapeVinylTint)
     }
 }

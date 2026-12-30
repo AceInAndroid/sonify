@@ -57,6 +57,8 @@ data class LyricsStyleActions(
     val onChangeFontFamily: (LyricsFontFamily) -> Unit = {},
     val onChangeHighlightStyle: (LyricsHighlightStyle) -> Unit = {},
     val onChangeBackdropStyle: (LyricsBackdropStyle) -> Unit = {},
+    val onToggleAmbientParticles: (Boolean) -> Unit = {},
+    val onToggleLandscapeVinylTint: (Boolean) -> Unit = {},
     val onChangeLineSpacing: (LyricsLineSpacing) -> Unit = {},
     val onChangeAlignment: (LyricsAlignment) -> Unit = {},
     val onToggleBoldActive: (Boolean) -> Unit = {},
@@ -157,6 +159,7 @@ fun LyricsLiveStylePanel(
                     LyricsBackdropStyle.entries.forEach { bg ->
                         val shortLabel = stringResource(
                             when (bg) {
+                                LyricsBackdropStyle.VINYL_NOIR -> R.string.lyrics_backdrop_vinyl_noir_short
                                 LyricsBackdropStyle.FLUID_AURORA -> R.string.lyrics_backdrop_aurora_short
                                 LyricsBackdropStyle.COVER_BLUR -> R.string.lyrics_backdrop_blur_short
                                 LyricsBackdropStyle.MINIMAL_DARK -> R.string.lyrics_backdrop_dark_short
@@ -295,6 +298,11 @@ fun LyricsLiveStylePanel(
 
             // 6. 精细开关组
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                CompactToggleRow(
+                    label = stringResource(R.string.lyrics_style_particles),
+                    checked = settings.lyricsAmbientParticles,
+                    onCheckedChange = actions.onToggleAmbientParticles,
+                )
                 CompactToggleRow(
                     label = stringResource(R.string.lyrics_style_bold_active),
                     checked = settings.lyricsBoldActive,

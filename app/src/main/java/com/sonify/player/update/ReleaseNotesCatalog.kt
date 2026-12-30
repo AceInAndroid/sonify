@@ -41,6 +41,18 @@ data class ChangelogEntry(
 object ReleaseNotesCatalog {
     val entriesZh: List<ChangelogEntry> = listOf(
         ChangelogEntry(
+            versionName = "1.3.0",
+            versionCode = 130,
+            releaseDate = "2026-12-30",
+            summary = "横屏「黑胶 × 歌词」沉浸桌面模式、暗夜微尘歌词氛围与全局护耳音量接管",
+            highlights = listOf(
+                "新增横屏「黑胶 × 歌词」双栏沉浸布局：左栏极简返回、左对齐流光歌词、强调色细进度条与胶囊播控；右栏半露超大封面着色旋转黑胶与缘边星尘光晕，右上三键支持屏幕常亮、氛围抽屉与一键切回竖屏（横竖屏零重建、零断音）",
+                "新增默认「黑胶暗夜微尘（Vinyl Noir）」歌词背景与确定性边缘粒子引擎，主动避让中央歌词正文区域且暂停零耗电",
+                "竖屏歌词页重构为极简左上角 < 退出返回键；进入 5 秒全屏纯享态后仅保留低透明幽灵 < 图标，不干扰阅读且随时可退",
+                "全页面（曲库、USB、设置、弹窗抽屉与锁屏）物理音量键统一接入应用内四层护耳音量控制与悬浮 HUD，杜绝系统音量面板抢占与炸耳",
+            ),
+        ),
+        ChangelogEntry(
             versionName = "1.2.0",
             versionCode = 120,
             releaseDate = "2026-12-02",
@@ -104,6 +116,18 @@ object ReleaseNotesCatalog {
     )
 
     val entriesEn: List<ChangelogEntry> = listOf(
+        ChangelogEntry(
+            versionName = "1.3.0",
+            versionCode = 130,
+            releaseDate = "2026-12-30",
+            summary = "Landscape Vinyl × Lyrics Mode, Vinyl Noir Particles & Global Ear-Guard Volume Control",
+            highlights = listOf(
+                "New Landscape Vinyl × Lyrics split layout: left minimalist back header, progressive-sweep lyrics, cover-accent slim scrubber & capsule play pill; right oversized cover-tinted rotating vinyl with rim dust glow and 3 utility toggles (Keep Screen On, Style Drawer, Portrait Return) with zero-rebuild orientation switching",
+                "New default Vinyl Noir lyric backdrop with peripheral ambient dust particles that avoid the central reading zone and pause with zero background CPU",
+                "Minimalist borderless < exit button on portrait lyrics, plus an ultra-subtle ghost < in 5s auto-hidden Zen mode for distraction-free exit",
+                "Global physical volume key interception & in-app 4-layer ear-guard HUD across all screens, bottom sheets, dialogs, and lockscreen",
+            ),
+        ),
         ChangelogEntry(
             versionName = "1.2.0",
             versionCode = 120,

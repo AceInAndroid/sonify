@@ -999,4 +999,22 @@
     <string name="webdav_err_passphrase_required">This snapshot is encrypted — please enter the backup passphrase</string>
     <string name="webdav_err_wrong_passphrase">Incorrect backup passphrase or corrupted snapshot</string>
 
+    <!-- Landscape Vinyl & Lyrics Noir Atmosphere -->
+    <string name="pref_lrc_bg_vinyl_noir_label">Vinyl Noir Particles</string>
+    <string name="pref_lrc_bg_vinyl_noir_sub">Pitch-black vinyl glow with gentle peripheral dust particles</string>
+    <string name="lyrics_backdrop_vinyl_noir_short">Vinyl Noir</string>
+    <string name="lyrics_exit_back">Back to previous screen</string>
+    <string name="lyrics_style_particles">Vinyl Ambient Dust Particles</string>
+    <string name="lyrics_style_particles_sub">Subtle peripheral glow particles that pause when music stops</string>
+    <string name="lyrics_style_vinyl_tint">Cover-Tinted Vinyl Disc</string>
+    <string name="lyrics_style_vinyl_tint_sub">Tint the landscape vinyl grooves with album cover accent color</string>
+    <string name="player_enter_landscape">Landscape Vinyl Lyrics</string>
+    <string name="player_exit_landscape">Exit Landscape</string>
+    <string name="player_keep_screen_on">Keep Screen On</string>
+    <string name="player_keep_screen_on_hint">Screen will stay on while playing</string>
+    <string name="player_keep_screen_off_hint">Screen auto-sleep restored</string>
+    <string name="player_landscape_style_title">Vinyl &amp; Lyrics Style</string>
+    <string name="player_landscape_badge_on">On</string>
+    <string name="player_landscape_badge_off">Off</string>
+
 </resources>

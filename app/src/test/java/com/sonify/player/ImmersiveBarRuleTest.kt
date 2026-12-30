@@ -80,4 +80,33 @@ class ImmersiveBarRuleTest {
         assertTrue(lockSpec.hideNavBar)
         assertFalse(lockSpec.keepScreenOn)
     }
+
+    @Test
+    fun landscapePlayer_alwaysHidesBarsAndRespectsKeepScreenOn() {
+        val s = AppSettings(
+            immersiveMusicMode = false,
+            immersiveHideStatusBar = false,
+            immersiveHideNavBar = false,
+            immersiveKeepScreenOn = true,
+        )
+        val playing = ImmersiveBarRule.resolve(
+            settings = s,
+            isPlayerSurface = true,
+            isPlaying = true,
+            isLandscapePlayer = true,
+        )
+        assertTrue(playing.hideStatusBar)
+        assertTrue(playing.hideNavBar)
+        assertTrue(playing.keepScreenOn)
+
+        val paused = ImmersiveBarRule.resolve(
+            settings = s,
+            isPlayerSurface = true,
+            isPlaying = false,
+            isLandscapePlayer = true,
+        )
+        assertTrue(paused.hideStatusBar)
+        assertTrue(paused.hideNavBar)
+        assertFalse(paused.keepScreenOn)
+    }
 }

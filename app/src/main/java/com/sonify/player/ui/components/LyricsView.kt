@@ -40,7 +40,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Album
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.FileOpen
 import androidx.compose.material.icons.rounded.FormatSize
@@ -50,6 +50,7 @@ import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.ScreenRotation
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
@@ -137,6 +138,7 @@ fun LyricsOverlayView(
     onApplyCandidate: (OnlineLyricCandidate) -> Unit,
     onImportLocalLrc: (Uri) -> Unit,
     onClearOverride: () -> Unit,
+    onEnterLandscape: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val colors = LocalHiFiColors.current
@@ -273,7 +275,7 @@ fun LyricsOverlayView(
                 .fillMaxSize()
                 .padding(horizontal = 22.dp),
         ) {
-            // 顶部紧凑曲目头（纯享歌词态自动柔和收起）
+            // 顶部极简曲目头（纯享歌词态自动柔和收起，仅在顶层保留低干扰幽灵退出图标）
             AnimatedVisibility(
                 visible = !controlsHidden,
                 enter = fadeIn(tween(260)) + expandVertically(tween(260)),
@@ -282,17 +284,32 @@ fun LyricsOverlayView(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(top = 8.dp, bottom = 10.dp),
+                        .padding(top = 6.dp, bottom = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
+                    // 极简无边框 < 退出返回按钮（44dp 隐形触控热区）
+                    Box(
+                        modifier = Modifier
+                            .size(44.dp)
+                            .clip(CircleShape)
+                            .clickable { onBackToVinyl() },
+                        contentAlignment = Alignment.CenterStart,
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
+                            contentDescription = stringResource(R.string.lyrics_exit_back),
+                            tint = Color.White.copy(alpha = 0.88f),
+                            modifier = Modifier.size(28.dp),
+                        )
+                    }
                     CoverSquare(
                         coverPath = track.coverPath,
                         modifier = Modifier
-                            .size(42.dp)
+                            .size(36.dp)
                             .clickable { onBackToVinyl() },
-                        cornerDp = 8,
+                        cornerDp = 7,
                     )
-                    Spacer(Modifier.width(12.dp))
+                    Spacer(Modifier.width(10.dp))
                     Column(Modifier.weight(1f)) {
                         Text(
                             text = track.title,
@@ -326,6 +343,21 @@ fun LyricsOverlayView(
                             }
                         }
                     }
+                    // 一键进入横屏黑胶歌词模式
+                    IconButton(
+                        onClick = {
+                            wakeControls()
+                            onEnterLandscape()
+                        },
+                        modifier = Modifier.size(38.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.ScreenRotation,
+                            contentDescription = stringResource(R.string.player_enter_landscape),
+                            tint = Color.White.copy(alpha = 0.78f),
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
                     // 手动一键进入纯享歌词态
                     if (doc != null && !doc.isEmpty) {
                         IconButton(
@@ -334,28 +366,15 @@ fun LyricsOverlayView(
                                 showOffsetPanel = false
                                 controlsHidden = true
                             },
-                            modifier = Modifier.size(34.dp),
+                            modifier = Modifier.size(38.dp),
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.Fullscreen,
                                 contentDescription = stringResource(R.string.lyrics_zen_badge),
                                 tint = Color.White.copy(alpha = 0.78f),
-                                modifier = Modifier.size(20.dp),
+                                modifier = Modifier.size(21.dp),
                             )
                         }
-                        Spacer(Modifier.width(4.dp))
-                    }
-                    Row(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(999.dp))
-                            .background(Color.White.copy(alpha = 0.12f))
-                            .clickable { onBackToVinyl() }
-                            .padding(horizontal = 10.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Icon(Icons.Rounded.Album, contentDescription = null, tint = colors.textPrimary, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text(stringResource(R.string.lyrics_vinyl_btn), fontSize = 12.sp, color = colors.textPrimary, fontWeight = FontWeight.Medium)
                     }
                 }
             }
@@ -792,6 +811,34 @@ fun LyricsOverlayView(
                         Icon(Icons.Rounded.SkipNext, contentDescription = stringResource(R.string.player_next), tint = colors.textPrimary, modifier = Modifier.size(30.dp))
                     }
                 }
+            }
+        }
+
+        // 全屏沉浸纯享态保留极克制左上角裸 < 返回按钮（不抢占歌词视线，随时一键退出返回上一页）
+        androidx.compose.animation.AnimatedVisibility(
+            visible = controlsHidden && !showStylePanel,
+            enter = fadeIn(tween(340)),
+            exit = fadeOut(tween(180)),
+            modifier = Modifier
+                .align(Alignment.TopStart)
+                .padding(start = 14.dp, top = 6.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(44.dp)
+                    .clip(CircleShape)
+                    .clickable(
+                        indication = null,
+                        interactionSource = remember { MutableInteractionSource() },
+                    ) { onBackToVinyl() },
+                contentAlignment = Alignment.CenterStart,
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
+                    contentDescription = stringResource(R.string.lyrics_exit_back),
+                    tint = Color.White.copy(alpha = 0.30f),
+                    modifier = Modifier.size(24.dp),
+                )
             }
         }
 

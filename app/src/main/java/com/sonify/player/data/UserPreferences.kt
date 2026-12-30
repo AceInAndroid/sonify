@@ -95,6 +95,7 @@ enum class LyricsAlignment(@StringRes val labelRes: Int) {
 }
 
 enum class LyricsBackdropStyle(@StringRes val labelRes: Int, @StringRes val subtitleRes: Int) {
+    VINYL_NOIR(R.string.pref_lrc_bg_vinyl_noir_label, R.string.pref_lrc_bg_vinyl_noir_sub),
     FLUID_AURORA(R.string.pref_lrc_bg_aurora_label, R.string.pref_lrc_bg_aurora_sub),
     COVER_BLUR(R.string.pref_lrc_bg_blur_label, R.string.pref_lrc_bg_blur_sub),
     MINIMAL_DARK(R.string.pref_lrc_bg_dark_label, R.string.pref_lrc_bg_dark_sub),
@@ -195,7 +196,9 @@ data class AppSettings(
     val lyricsFontSizeSp: Int = 24,
     val lyricsFontFamily: LyricsFontFamily = LyricsFontFamily.SANS_MODERN,
     val lyricsHighlightStyle: LyricsHighlightStyle = LyricsHighlightStyle.PROGRESSIVE_SWEEP,
-    val lyricsBackdropStyle: LyricsBackdropStyle = LyricsBackdropStyle.FLUID_AURORA,
+    val lyricsBackdropStyle: LyricsBackdropStyle = LyricsBackdropStyle.VINYL_NOIR,
+    val lyricsAmbientParticles: Boolean = true,
+    val landscapeVinylTint: Boolean = true,
     val lyricsLineSpacing: LyricsLineSpacing = LyricsLineSpacing.COMFORTABLE,
     val lyricsAlignment: LyricsAlignment = LyricsAlignment.LEFT,
     val lyricsBoldActive: Boolean = true,
@@ -286,6 +289,8 @@ class UserPreferences(private val context: Context) {
         val LYRICS_FONT_FAMILY = stringPreferencesKey("lyrics_font_family")
         val LYRICS_HIGHLIGHT_STYLE = stringPreferencesKey("lyrics_highlight_style")
         val LYRICS_BACKDROP_STYLE = stringPreferencesKey("lyrics_backdrop_style")
+        val LYRICS_AMBIENT_PARTICLES = booleanPreferencesKey("lyrics_ambient_particles")
+        val LANDSCAPE_VINYL_TINT = booleanPreferencesKey("landscape_vinyl_tint")
         val LYRICS_LINE_SPACING = stringPreferencesKey("lyrics_line_spacing")
         val LYRICS_ALIGNMENT = stringPreferencesKey("lyrics_alignment")
         val LYRICS_BOLD_ACTIVE = booleanPreferencesKey("lyrics_bold_active")
@@ -411,7 +416,9 @@ class UserPreferences(private val context: Context) {
                 } ?: LyricsHighlightStyle.PROGRESSIVE_SWEEP,
                 lyricsBackdropStyle = p[Keys.LYRICS_BACKDROP_STYLE]?.let {
                     runCatching { LyricsBackdropStyle.valueOf(it) }.getOrNull()
-                } ?: LyricsBackdropStyle.FLUID_AURORA,
+                } ?: LyricsBackdropStyle.VINYL_NOIR,
+                lyricsAmbientParticles = p[Keys.LYRICS_AMBIENT_PARTICLES] ?: true,
+                landscapeVinylTint = p[Keys.LANDSCAPE_VINYL_TINT] ?: true,
                 lyricsLineSpacing = p[Keys.LYRICS_LINE_SPACING]?.let {
                     runCatching { LyricsLineSpacing.valueOf(it) }.getOrNull()
                 } ?: LyricsLineSpacing.COMFORTABLE,
@@ -648,6 +655,14 @@ class UserPreferences(private val context: Context) {
         context.dataStore.edit { it[Keys.LYRICS_BACKDROP_STYLE] = style.name }
     }
 
+    suspend fun setLyricsAmbientParticles(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.LYRICS_AMBIENT_PARTICLES] = enabled }
+    }
+
+    suspend fun setLandscapeVinylTint(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.LANDSCAPE_VINYL_TINT] = enabled }
+    }
+
     suspend fun setLyricsLineSpacing(spacing: LyricsLineSpacing) {
         context.dataStore.edit { it[Keys.LYRICS_LINE_SPACING] = spacing.name }
     }
@@ -674,7 +689,9 @@ class UserPreferences(private val context: Context) {
             it[Keys.LYRICS_FONT_SIZE_SP] = 24
             it[Keys.LYRICS_FONT_FAMILY] = LyricsFontFamily.SANS_MODERN.name
             it[Keys.LYRICS_HIGHLIGHT_STYLE] = LyricsHighlightStyle.PROGRESSIVE_SWEEP.name
-            it[Keys.LYRICS_BACKDROP_STYLE] = LyricsBackdropStyle.FLUID_AURORA.name
+            it[Keys.LYRICS_BACKDROP_STYLE] = LyricsBackdropStyle.VINYL_NOIR.name
+            it[Keys.LYRICS_AMBIENT_PARTICLES] = true
+            it[Keys.LANDSCAPE_VINYL_TINT] = true
             it[Keys.LYRICS_LINE_SPACING] = LyricsLineSpacing.COMFORTABLE.name
             it[Keys.LYRICS_ALIGNMENT] = LyricsAlignment.LEFT.name
             it[Keys.LYRICS_BOLD_ACTIVE] = true

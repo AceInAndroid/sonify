@@ -3,7 +3,9 @@ package com.sonify.player
 import android.Manifest
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.media.AudioManager
 import android.net.Uri
 import android.os.Build
@@ -67,6 +69,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -311,11 +314,21 @@ private fun HiFiRootScreen(
     }
 
     val isPlayerSurface = showNowPlaying && playback.currentTrack != null
-    val barsSpec = remember(settings, isPlayerSurface, playback.isPlaying) {
+    val isLandscapeOrientation = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+    val isLandscapePlayer = isPlayerSurface && isLandscapeOrientation
+
+    LaunchedEffect(showNowPlaying) {
+        if (!showNowPlaying) {
+            context.findActivity()?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        }
+    }
+
+    val barsSpec = remember(settings, isPlayerSurface, playback.isPlaying, isLandscapePlayer) {
         ImmersiveBarRule.resolve(
             settings = settings,
             isPlayerSurface = isPlayerSurface,
             isPlaying = playback.isPlaying,
+            isLandscapePlayer = isLandscapePlayer,
         )
     }
     LaunchedEffect(barsSpec) {
@@ -885,6 +898,8 @@ private fun HiFiRootScreen(
                     onChangeFontFamily = { ff -> scope.launch { app.prefs.setLyricsFontFamily(ff) } },
                     onChangeHighlightStyle = { hl -> scope.launch { app.prefs.setLyricsHighlightStyle(hl) } },
                     onChangeBackdropStyle = { bg -> scope.launch { app.prefs.setLyricsBackdropStyle(bg) } },
+                    onToggleAmbientParticles = { enabled -> scope.launch { app.prefs.setLyricsAmbientParticles(enabled) } },
+                    onToggleLandscapeVinylTint = { enabled -> scope.launch { app.prefs.setLandscapeVinylTint(enabled) } },
                     onChangeLineSpacing = { sp -> scope.launch { app.prefs.setLyricsLineSpacing(sp) } },
                     onChangeAlignment = { align -> scope.launch { app.prefs.setLyricsAlignment(align) } },
                     onToggleBoldActive = { bold -> scope.launch { app.prefs.setLyricsBoldActive(bold) } },
@@ -901,6 +916,17 @@ private fun HiFiRootScreen(
                 },
                 onClearLyricsOverride = { track ->
                     vm.clearLyricsOverride(track) { msg -> libraryVm.showToast(msg) }
+                },
+                isLandscape = isLandscapeOrientation,
+                onToggleLandscape = { enter ->
+                    context.findActivity()?.requestedOrientation = if (enter) {
+                        ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                    } else {
+                        ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                    }
+                },
+                onToggleKeepScreenOn = { keep ->
+                    scope.launch { app.prefs.setImmersiveKeepScreenOn(keep) }
                 },
             )
         }

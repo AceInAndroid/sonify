@@ -3,6 +3,7 @@ package com.sonify.player.ui.components
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -29,6 +30,7 @@ import kotlin.math.sin
 
 /**
  * 沉浸式歌词全屏动态背景层（100% 兼容 Android 7~15 / API 24~35，无需依赖 API 31 RenderEffect）：
+ * - VINYL_NOIR：黑胶暗夜微尘（深黑曜石画布 + 克制封面色边缘慢呼吸光晕 + 避让歌词的微尘粒子）；
  * - FLUID_AURORA：3 枚由专辑封面提取的柔和径向光晕球，播放时按 Lissajous 慢轨道呼吸流动，暂停零耗电静驻；
  * - COVER_BLUR：64×64 预模糊封面经 GPU 双线性平滑放大 + 缓慢呼吸缩放 + 电影暗角渐晕；
  * - MINIMAL_DARK：纯净深色画布叠加极克制顶部主色晕染。
@@ -40,6 +42,7 @@ fun ImmersiveLyricsBackdrop(
     blurredCover: ImageBitmap?,
     isPlaying: Boolean,
     modifier: Modifier = Modifier,
+    particlesEnabled: Boolean = true,
 ) {
     val colors = LocalHiFiColors.current
 
@@ -47,6 +50,7 @@ fun ImmersiveLyricsBackdrop(
     val secondary by animateColorAsState(palette.secondary, tween(700), label = "lyr_bg_secondary")
     val accentGlow by animateColorAsState(palette.accentGlow, tween(700), label = "lyr_bg_glow")
     val deepBase by animateColorAsState(palette.deepBase, tween(700), label = "lyr_bg_deep")
+    val vinylAccent by animateColorAsState(palette.vinylAccent, tween(700), label = "lyr_bg_vinyl")
 
     // 播放中按帧平滑推进相位；暂停或极简深黑模式下协程自动退出，零后台耗电
     var phase by remember { mutableFloatStateOf(0f) }
@@ -64,13 +68,59 @@ fun ImmersiveLyricsBackdrop(
         }
     }
 
-    Canvas(modifier = modifier.fillMaxSize()) {
-        val w = size.width
-        val h = size.height
-        val maxDim = max(w, h).coerceAtLeast(1f)
+    Box(modifier = modifier.fillMaxSize()) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val w = size.width
+            val h = size.height
+            val maxDim = max(w, h).coerceAtLeast(1f)
 
-        when (style) {
-            LyricsBackdropStyle.FLUID_AURORA -> {
+            when (style) {
+                LyricsBackdropStyle.VINYL_NOIR -> {
+                    // 纯净深黑曜石黑胶基底
+                    drawRect(
+                        brush = Brush.verticalGradient(
+                            0.0f to Color(0xFF040507),
+                            0.52f to Color(0xFF07080C),
+                            1.0f to Color(0xFF040506),
+                        )
+                    )
+                    // 仅贴边角慢呼吸的极克制封面暗晕，中央歌词阅读区保持纯粹深黑高对比
+                    val edge1 = Offset(
+                        x = w * (0.14f + 0.08f * sin(phase * 0.45f)),
+                        y = h * (0.12f + 0.06f * cos(phase * 0.35f)),
+                    )
+                    val rEdge1 = maxDim * 0.62f
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            0.0f to vinylAccent.copy(alpha = 0.22f),
+                            0.45f to primary.copy(alpha = 0.14f),
+                            1.0f to Color.Transparent,
+                            center = edge1,
+                            radius = rEdge1,
+                        ),
+                        radius = rEdge1,
+                        center = edge1,
+                    )
+
+                    val edge2 = Offset(
+                        x = w * (0.86f + 0.08f * cos(phase * 0.38f + 1.4f)),
+                        y = h * (0.84f + 0.06f * sin(phase * 0.41f + 0.8f)),
+                    )
+                    val rEdge2 = maxDim * 0.64f
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            0.0f to accentGlow.copy(alpha = 0.24f),
+                            0.50f to secondary.copy(alpha = 0.12f),
+                            1.0f to Color.Transparent,
+                            center = edge2,
+                            radius = rEdge2,
+                        ),
+                        radius = rEdge2,
+                        center = edge2,
+                    )
+                }
+
+                LyricsBackdropStyle.FLUID_AURORA -> {
                 // 基底深色渐变
                 drawRect(
                     brush = Brush.verticalGradient(
@@ -201,5 +251,16 @@ fun ImmersiveLyricsBackdrop(
                 )
             }
         }
+    }
+
+        AmbientParticleCanvas(
+            mode = ParticleLayoutMode.PORTRAIT_LYRICS,
+            primaryColor = primary,
+            accentColor = vinylAccent,
+            isPlaying = isPlaying,
+            enabled = particlesEnabled,
+            intensityScale = if (style == LyricsBackdropStyle.VINYL_NOIR) 1.0f else 0.55f,
+            modifier = Modifier.fillMaxSize(),
+        )
     }
 }

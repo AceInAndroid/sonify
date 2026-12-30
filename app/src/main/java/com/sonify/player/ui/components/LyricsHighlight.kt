@@ -368,6 +368,7 @@ fun LyricsSettingsPreviewCard(
             palette = previewPalette,
             blurredCover = null,
             isPlaying = true,
+            particlesEnabled = settings.lyricsAmbientParticles,
             modifier = Modifier.fillMaxSize(),
         )
 

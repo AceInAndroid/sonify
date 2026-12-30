@@ -113,6 +113,7 @@ data class AmbientPalette(
     val secondary: Color,
     val accentGlow: Color,
     val deepBase: Color,
+    val vinylAccent: Color = Color(0xFF4B7BFF),
 )
 
 /** 封面主色/多色调色板与柔化封面提取缓存（支持本地与 Subsonic 远程封面，全版本 Android 兼容） */
@@ -128,6 +129,7 @@ object AmbientColorExtractor {
         secondary = Color(0xFF222938),
         accentGlow = Color(0xFF563D24),
         deepBase = Color(0xFF0E0D0C),
+        vinylAccent = Color(0xFF4B7BFF),
     )
 
     @Volatile
@@ -170,6 +172,11 @@ object AmbientColorExtractor {
                         palette.getLightMutedColor(shiftHue(rawPrimary, -32f))
                     )
                 )
+                val rawVinylAccent = palette.getVibrantColor(
+                    palette.getLightVibrantColor(
+                        palette.getMutedColor(dominant)
+                    )
+                )
 
                 val primary = tuneHsl(rawPrimary, minS = 0.20f, maxS = 0.60f, minL = 0.17f, maxL = 0.29f)
                 val secondaryCandidate = if (hueDistance(rawPrimary, rawSecondary) < 18f) {
@@ -178,12 +185,20 @@ object AmbientColorExtractor {
                 val secondary = tuneHsl(secondaryCandidate, minS = 0.22f, maxS = 0.58f, minL = 0.15f, maxL = 0.27f)
                 val accentGlow = tuneHsl(rawGlow, minS = 0.30f, maxS = 0.68f, minL = 0.24f, maxL = 0.38f)
                 val deepBase = tuneHsl(rawPrimary, minS = 0.14f, maxS = 0.34f, minL = 0.05f, maxL = 0.09f)
+                val vinylHsl = FloatArray(3).also { ColorUtils.colorToHSL(rawVinylAccent, it) }
+                val vinylAccent = if (vinylHsl[1] < 0.12f) {
+                    // 黑白或低饱和封面自动回退至沉稳冷调电光蓝，确保黑胶与进度条高质感
+                    Color(0xFF4F7CFF)
+                } else {
+                    tuneHsl(rawVinylAccent, minS = 0.48f, maxS = 0.86f, minL = 0.46f, maxL = 0.60f)
+                }
 
                 AmbientPalette(
                     primary = primary,
                     secondary = secondary,
                     accentGlow = accentGlow,
                     deepBase = deepBase,
+                    vinylAccent = vinylAccent,
                 )
             } finally {
                 bmp.recycle()

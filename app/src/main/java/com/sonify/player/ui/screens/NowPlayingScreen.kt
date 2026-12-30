@@ -53,6 +53,7 @@ import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.RepeatOne
+import androidx.compose.material.icons.rounded.ScreenRotation
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.SkipNext
@@ -105,6 +106,7 @@ import com.sonify.player.ui.LyricsUiState
 import com.sonify.player.ui.components.BindDialogVolumeControl
 import com.sonify.player.ui.PlaybackUiState
 import com.sonify.player.ui.components.ImmersiveLyricsBackdrop
+import com.sonify.player.ui.components.LandscapeVinylLyricsView
 import com.sonify.player.ui.components.LyricsOverlayView
 import com.sonify.player.ui.components.LyricsStyleActions
 import com.sonify.player.ui.components.VinylDisc
@@ -161,13 +163,19 @@ fun NowPlayingScreen(
     onApplyOnlineLyric: (TrackEntity, OnlineLyricCandidate) -> Unit = { _, _ -> },
     onImportLocalLrc: (TrackEntity, Uri) -> Unit = { _, _ -> },
     onClearLyricsOverride: (TrackEntity) -> Unit = {},
+    isLandscape: Boolean = false,
+    onToggleLandscape: (Boolean) -> Unit = {},
+    onToggleKeepScreenOn: (Boolean) -> Unit = {},
 ) {
     val track = playback.currentTrack ?: return
     val colors = LocalHiFiColors.current
     val ctx = LocalContext.current
     var showLyrics by remember { mutableStateOf(false) }
 
-    BackHandler(enabled = showLyrics) {
+    BackHandler(enabled = isLandscape) {
+        onToggleLandscape(false)
+    }
+    BackHandler(enabled = !isLandscape && showLyrics) {
         showLyrics = false
     }
 
@@ -237,6 +245,30 @@ fun NowPlayingScreen(
     val topSafeMod = if (barsSpec.hideStatusBar) Modifier.displayCutoutPadding() else Modifier.statusBarsPadding()
     val bottomSafeMod = if (barsSpec.hideNavBar) Modifier.padding(bottom = 8.dp) else Modifier.navigationBarsPadding()
 
+    if (isLandscape) {
+        LandscapeVinylLyricsView(
+            track = track,
+            playback = playback,
+            lyricsState = lyricsState,
+            settings = settings,
+            ambientPalette = ambientPalette,
+            onExitLandscape = { onToggleLandscape(false) },
+            onTogglePlayPause = onTogglePlayPause,
+            onSkipPrev = onSkipPrev,
+            onSkipNext = onSkipNext,
+            onSeekTo = onSeekTo,
+            onToggleFavorite = onToggleFavorite,
+            onToggleKeepScreenOn = onToggleKeepScreenOn,
+            styleActions = lyricsStyleActions,
+            onSearchOnline = onSearchOnlineLyrics,
+            onApplyCandidate = { cand -> onApplyOnlineLyric(track, cand) },
+            onImportLocalLrc = { uri -> onImportLocalLrc(track, uri) },
+            onClearOverride = { onClearLyricsOverride(track) },
+            modifier = Modifier.fillMaxSize(),
+        )
+        return
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -278,6 +310,7 @@ fun NowPlayingScreen(
                 palette = ambientPalette,
                 blurredCover = blurredCover,
                 isPlaying = playback.isPlaying,
+                particlesEnabled = settings.lyricsAmbientParticles,
                 modifier = Modifier.fillMaxSize(),
             )
         }
@@ -306,6 +339,7 @@ fun NowPlayingScreen(
                     onApplyCandidate = { cand -> onApplyOnlineLyric(track, cand) },
                     onImportLocalLrc = { uri -> onImportLocalLrc(track, uri) },
                     onClearOverride = { onClearLyricsOverride(track) },
+                    onEnterLandscape = { onToggleLandscape(true) },
                     modifier = Modifier
                         .fillMaxSize()
                         .then(topSafeMod)
@@ -320,19 +354,21 @@ fun NowPlayingScreen(
                 .padding(horizontal = 24.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            // 顶部栏（纯享黑胶态淡出）
+            // 顶部栏（纯享黑胶态淡出，居中标题不受右侧双图标偏移影响）
             AnimatedVisibility(
                 visible = !zenVinylMode,
                 enter = fadeIn(tween(240)),
                 exit = fadeOut(tween(200)),
             ) {
-                Row(
+                Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(top = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    IconButton(onClick = onCollapse) {
+                    IconButton(
+                        onClick = onCollapse,
+                        modifier = Modifier.align(Alignment.CenterStart),
+                    ) {
                         Icon(
                             imageVector = Icons.Rounded.KeyboardArrowDown,
                             contentDescription = stringResource(R.string.player_collapse),
@@ -341,7 +377,9 @@ fun NowPlayingScreen(
                         )
                     }
                     Column(
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier
+                            .align(Alignment.Center)
+                            .padding(horizontal = 88.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
                         Text(
@@ -359,23 +397,40 @@ fun NowPlayingScreen(
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
-                    // 一键沉浸音乐模式切换按钮
-                    IconButton(
-                        onClick = {
-                            val next = !settings.immersiveMusicMode
-                            onToggleImmersiveMode(next)
-                            immersiveHintText = ctx.getString(
-                                if (next) R.string.player_immersive_on_hint else R.string.player_immersive_off_hint
+                    Row(
+                        modifier = Modifier.align(Alignment.CenterEnd),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        // 横屏黑胶歌词模式切换按钮
+                        IconButton(
+                            onClick = { onToggleLandscape(true) },
+                            modifier = Modifier.size(40.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.ScreenRotation,
+                                contentDescription = stringResource(R.string.player_enter_landscape),
+                                tint = colors.textSecondary,
+                                modifier = Modifier.size(21.dp),
                             )
                         }
-                    ) {
-                        Icon(
-                            imageVector = if (settings.immersiveMusicMode) Icons.Rounded.FullscreenExit
-                            else Icons.Rounded.Fullscreen,
-                            contentDescription = stringResource(R.string.player_immersive_toggle),
-                            tint = if (settings.immersiveMusicMode) colors.accent else colors.textSecondary,
-                            modifier = Modifier.size(24.dp),
-                        )
+                        // 一键沉浸音乐模式切换按钮
+                        IconButton(
+                            onClick = {
+                                val next = !settings.immersiveMusicMode
+                                onToggleImmersiveMode(next)
+                                immersiveHintText = ctx.getString(
+                                    if (next) R.string.player_immersive_on_hint else R.string.player_immersive_off_hint
+                                )
+                            }
+                        ) {
+                            Icon(
+                                imageVector = if (settings.immersiveMusicMode) Icons.Rounded.FullscreenExit
+                                else Icons.Rounded.Fullscreen,
+                                contentDescription = stringResource(R.string.player_immersive_toggle),
+                                tint = if (settings.immersiveMusicMode) colors.accent else colors.textSecondary,
+                                modifier = Modifier.size(24.dp),
+                            )
+                        }
                     }
                 }
             }

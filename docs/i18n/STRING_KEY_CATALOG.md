@@ -2,8 +2,8 @@
 
 > **自动同步文档**：由 `python3 scripts/check_i18n.py --sync-doc` 直接根据 `app/src/main/res/values/strings.xml` 与 `app/src/main/res/values-zh/strings.xml` 生成，请勿手工修改本表以免漂移。规范细则见 [I18N_STANDARD.md](I18N_STANDARD.md)。
 
-- **基准语言（`values/strings.xml`）**：English（共 **959** 条 Key）
-- **已完整适配语种**：`en`（默认回退）、`zh`（简体中文，共 **959** 条 Key）
+- **基准语言（`values/strings.xml`）**：English（共 **975** 条 Key）
+- **已完整适配语种**：`en`（默认回退）、`zh`（简体中文，共 **975** 条 Key）
 
 ## 模块索引
 
@@ -13,11 +13,11 @@
 | `common_*` | 通用文案与按钮 / Common | 46 |
 | `tab_*` | 底部导航 / Navigation Tabs | 3 |
 | `lib_*` | 音乐库 / Music Library | 53 |
-| `player_*` | 黑胶播放与输出 / Now Playing & Audio Output | 57 |
-| `lyrics_*` | 沉浸同步歌词 / Immersive Lyrics | 55 |
+| `player_*` | 黑胶播放与输出 / Now Playing & Audio Output | 65 |
+| `lyrics_*` | 沉浸同步歌词 / Immersive Lyrics | 61 |
 | `usb_*` | USB DAC 诊断仪表 / USB DAC Diagnostics | 46 |
 | `settings_*` | 设置页 / Settings | 175 |
-| `pref_*` | 偏好枚举选项 / Preference Enums | 95 |
+| `pref_*` | 偏好枚举选项 / Preference Enums | 97 |
 | `playlist_*` | 歌单与离线下载 / Playlists & Downloads | 68 |
 | `subsonic_*` | Subsonic 媒体服务器 / Subsonic Server | 68 |
 | `search_*` | 全屏全局搜索 / Global Search | 33 |
@@ -163,7 +163,7 @@
 
 ---
 
-## `player_*` — 黑胶播放与输出 / Now Playing & Audio Output（57 条）
+## `player_*` — 黑胶播放与输出 / Now Playing & Audio Output（65 条）
 
 | Key | English (`values/`) | 简体中文 (`values-zh/`) | 占位符 |
 |---|---|---|---|
@@ -224,10 +224,18 @@
 | `player_focus_ducking` | Ducking (-12 dB) for prompt · Will restore volume automatically | 导航/提示音避让中 (-12 dB) · 结束后自动恢复原音量 | — |
 | `player_focus_transient` | Audio focus temporarily paused · Will resume automatically | 音频焦点被临时占用 · 结束后自动恢复播放 | — |
 | `player_focus_lost` | Audio focus taken by another app · Tap play to reclaim | 音频焦点已被其他应用接管 · 点击播放可重新抢占 | — |
+| `player_enter_landscape` | Landscape Vinyl Lyrics | 横屏黑胶歌词 | — |
+| `player_exit_landscape` | Exit Landscape | 切回竖屏 | — |
+| `player_keep_screen_on` | Keep Screen On | 屏幕常亮 | — |
+| `player_keep_screen_on_hint` | Screen will stay on while playing | 已开启横屏常亮 | — |
+| `player_keep_screen_off_hint` | Screen auto-sleep restored | 已关闭屏幕常亮 | — |
+| `player_landscape_style_title` | Vinyl & Lyrics Style | 黑胶与歌词氛围 | — |
+| `player_landscape_badge_on` | On | 开 | — |
+| `player_landscape_badge_off` | Off | 关 | — |
 
 ---
 
-## `lyrics_*` — 沉浸同步歌词 / Immersive Lyrics（55 条）
+## `lyrics_*` — 沉浸同步歌词 / Immersive Lyrics（61 条）
 
 | Key | English (`values/`) | 简体中文 (`values-zh/`) | 占位符 |
 |---|---|---|---|
@@ -286,6 +294,12 @@
 | `lyrics_source_subsonic` | Subsonic | Subsonic | — |
 | `lyrics_source_lrclib` | LRCLIB Online | LRCLIB 在线 | — |
 | `lyrics_source_none` | No Lyrics | 无歌词 | — |
+| `lyrics_backdrop_vinyl_noir_short` | Vinyl Noir | 黑胶微尘 | — |
+| `lyrics_exit_back` | Back to previous screen | 返回上一页 | — |
+| `lyrics_style_particles` | Vinyl Ambient Dust Particles | 黑胶微尘粒子氛围 | — |
+| `lyrics_style_particles_sub` | Subtle peripheral glow particles that pause when music stops | 仅在画面边缘轻柔流转，避让歌词正文，暂停零耗电 | — |
+| `lyrics_style_vinyl_tint` | Cover-Tinted Vinyl Disc | 黑胶封面氛围着色 | — |
+| `lyrics_style_vinyl_tint_sub` | Tint the landscape vinyl grooves with album cover accent color | 横屏黑胶盘面融入专辑封面主色调光泽 | — |
 
 ---
 
@@ -524,7 +538,7 @@
 
 ---
 
-## `pref_*` — 偏好枚举选项 / Preference Enums（95 条）
+## `pref_*` — 偏好枚举选项 / Preference Enums（97 条）
 
 | Key | English (`values/`) | 简体中文 (`values-zh/`) | 占位符 |
 |---|---|---|---|
@@ -623,6 +637,8 @@
 | `pref_sort_recent_updated` | Recently Updated | 最近更新 | — |
 | `pref_sort_playlist_name` | Playlist Name | 歌单名称 | — |
 | `pref_sort_track_count` | Track Count | 曲目数量 | — |
+| `pref_lrc_bg_vinyl_noir_label` | Vinyl Noir Particles | 黑胶暗夜微尘 | — |
+| `pref_lrc_bg_vinyl_noir_sub` | Pitch-black vinyl glow with gentle peripheral dust particles | 深黑曜石暗晕与边缘轻柔微尘粒子，不干扰歌词阅读 | — |
 
 ---
 

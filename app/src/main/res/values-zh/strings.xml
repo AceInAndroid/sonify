@@ -999,4 +999,22 @@
     <string name="webdav_err_passphrase_required">该快照已加密，请输入备份加密口令</string>
     <string name="webdav_err_wrong_passphrase">解密口令错误或备份文件已损坏</string>
 
+    <!-- 横屏黑胶歌词与暗夜微尘氛围 -->
+    <string name="pref_lrc_bg_vinyl_noir_label">黑胶暗夜微尘</string>
+    <string name="pref_lrc_bg_vinyl_noir_sub">深黑曜石暗晕与边缘轻柔微尘粒子，不干扰歌词阅读</string>
+    <string name="lyrics_backdrop_vinyl_noir_short">黑胶微尘</string>
+    <string name="lyrics_exit_back">返回上一页</string>
+    <string name="lyrics_style_particles">黑胶微尘粒子氛围</string>
+    <string name="lyrics_style_particles_sub">仅在画面边缘轻柔流转，避让歌词正文，暂停零耗电</string>
+    <string name="lyrics_style_vinyl_tint">黑胶封面氛围着色</string>
+    <string name="lyrics_style_vinyl_tint_sub">横屏黑胶盘面融入专辑封面主色调光泽</string>
+    <string name="player_enter_landscape">横屏黑胶歌词</string>
+    <string name="player_exit_landscape">切回竖屏</string>
+    <string name="player_keep_screen_on">屏幕常亮</string>
+    <string name="player_keep_screen_on_hint">已开启横屏常亮</string>
+    <string name="player_keep_screen_off_hint">已关闭屏幕常亮</string>
+    <string name="player_landscape_style_title">黑胶与歌词氛围</string>
+    <string name="player_landscape_badge_on">开</string>
+    <string name="player_landscape_badge_off">关</string>
+
 </resources>

@@ -223,6 +223,8 @@ object ConfigBackupSerializer {
         put("lyricsFontFamily", s.lyricsFontFamily.name)
         put("lyricsHighlightStyle", s.lyricsHighlightStyle.name)
         put("lyricsBackdropStyle", s.lyricsBackdropStyle.name)
+        put("lyricsAmbientParticles", s.lyricsAmbientParticles)
+        put("landscapeVinylTint", s.landscapeVinylTint)
         put("lyricsLineSpacing", s.lyricsLineSpacing.name)
         put("lyricsAlignment", s.lyricsAlignment.name)
         put("lyricsBoldActive", s.lyricsBoldActive)
@@ -302,6 +304,8 @@ object ConfigBackupSerializer {
             lyricsFontFamily = enumOrDefault(o.optString("lyricsFontFamily"), d.lyricsFontFamily),
             lyricsHighlightStyle = enumOrDefault(o.optString("lyricsHighlightStyle"), d.lyricsHighlightStyle),
             lyricsBackdropStyle = enumOrDefault(o.optString("lyricsBackdropStyle"), d.lyricsBackdropStyle),
+            lyricsAmbientParticles = o.optBoolean("lyricsAmbientParticles", d.lyricsAmbientParticles),
+            landscapeVinylTint = o.optBoolean("landscapeVinylTint", d.landscapeVinylTint),
             lyricsLineSpacing = enumOrDefault(o.optString("lyricsLineSpacing"), d.lyricsLineSpacing),
             lyricsAlignment = enumOrDefault(o.optString("lyricsAlignment"), d.lyricsAlignment),
             lyricsBoldActive = o.optBoolean("lyricsBoldActive", d.lyricsBoldActive),

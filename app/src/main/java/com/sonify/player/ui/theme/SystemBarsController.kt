@@ -26,7 +26,15 @@ object ImmersiveBarRule {
         isPlayerSurface: Boolean,
         isPlaying: Boolean,
         allowKeepScreenOn: Boolean = true,
+        isLandscapePlayer: Boolean = false,
     ): SystemBarsSpec {
+        if (isLandscapePlayer) {
+            return SystemBarsSpec(
+                hideStatusBar = true,
+                hideNavBar = true,
+                keepScreenOn = allowKeepScreenOn && settings.immersiveKeepScreenOn && isPlaying,
+            )
+        }
         if (!settings.immersiveMusicMode) {
             return SystemBarsSpec(hideStatusBar = false, hideNavBar = false, keepScreenOn = false)
         }

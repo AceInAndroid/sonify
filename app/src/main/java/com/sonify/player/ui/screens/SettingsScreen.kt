@@ -602,6 +602,13 @@ fun SettingsScreen(
             subtitle = stringResource(settings.lyricsBackdropStyle.labelRes),
             onClick = { activeSheet = ActiveSheet.LYRICS_BACKDROP_STYLE },
         )
+        SettingsSwitchItem(
+            icon = Icons.Rounded.AutoAwesome,
+            title = stringResource(R.string.lyrics_style_particles),
+            subtitle = stringResource(R.string.lyrics_style_particles_sub),
+            checked = settings.lyricsAmbientParticles,
+            onCheckedChange = { scope.launch { prefs.setLyricsAmbientParticles(it) } },
+        )
         SettingsSelectItem(
             icon = Icons.Rounded.AutoAwesome,
             title = stringResource(R.string.settings_lyrics_highlight),
