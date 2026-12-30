@@ -21,6 +21,7 @@ Admin Endpoints (Bearer token or signed HttpOnly session cookie):
 import argparse
 import collections
 import datetime
+import email.utils
 import hashlib
 import hmac
 import http.cookies
@@ -627,15 +628,39 @@ def make_handler(
                 return candidate
             return None
 
-        def _serve_static_file(self, fpath: str, head_only: bool = False):
+        def _serve_static_file(self, fpath: str, head_only: bool = False, has_version_qs: bool = False):
             ext = os.path.splitext(fpath)[1].lower()
             ctype = STATIC_MIME_TYPES.get(ext, "application/octet-stream")
-            size = os.path.getsize(fpath)
-            is_asset = ext in (".webp", ".png", ".jpg", ".jpeg", ".svg", ".ico", ".woff2")
-            cache_ctrl = "public, max-age=86400" if is_asset else "no-cache"
+            st = os.stat(fpath)
+            size = st.st_size
+            mtime = int(st.st_mtime)
+            etag = f'W/"{size:x}-{mtime:x}"'
+            last_mod = email.utils.formatdate(mtime, usegmt=True)
+            is_media_asset = ext in (".webp", ".png", ".jpg", ".jpeg", ".svg", ".ico", ".woff2")
+            if is_media_asset:
+                cache_ctrl = "public, max-age=31536000, immutable" if has_version_qs else "public, max-age=604800"
+            elif ext in (".css", ".js") and has_version_qs:
+                cache_ctrl = "public, max-age=31536000, immutable"
+            else:
+                cache_ctrl = "public, max-age=60, must-revalidate"
+
+            if_none_match = (self.headers.get("If-None-Match") or "").strip()
+            inm_tags = [t.strip() for t in if_none_match.split(",") if t.strip()]
+            if etag in inm_tags or f'"{size:x}-{mtime:x}"' in inm_tags or "*" in inm_tags:
+                self.send_response(304)
+                self.send_header("ETag", etag)
+                self.send_header("Last-Modified", last_mod)
+                self.send_header("Cache-Control", cache_ctrl)
+                self.send_header("X-Content-Type-Options", "nosniff")
+                self.send_header("Connection", "close")
+                self.end_headers()
+                return
+
             self.send_response(200)
             self.send_header("Content-Type", ctype)
             self.send_header("Content-Length", str(size))
+            self.send_header("ETag", etag)
+            self.send_header("Last-Modified", last_mod)
             self.send_header("Cache-Control", cache_ctrl)
             self.send_header("X-Content-Type-Options", "nosniff")
             self.send_header("Connection", "close")
@@ -729,7 +754,7 @@ def make_handler(
             if not path.startswith("/api/"):
                 static_path = self._resolve_static_file(path)
                 if static_path:
-                    self._serve_static_file(static_path, head_only=head_only)
+                    self._serve_static_file(static_path, head_only=head_only, has_version_qs=("v" in qs))
                     return
 
             self._send_json(404, {"error": "not_found"}, head_only=head_only)
