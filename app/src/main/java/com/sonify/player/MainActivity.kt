@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.media.AudioManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -92,7 +93,10 @@ import com.sonify.player.ui.SubsonicDrillState
 import com.sonify.player.ui.SubsonicViewModel
 import com.sonify.player.ui.components.AddToPlaylistSheet
 import com.sonify.player.ui.components.AddTracksPickerSheet
+import com.sonify.player.ui.components.AppVolumeKeyHandler
+import com.sonify.player.ui.components.BindDialogVolumeControl
 import com.sonify.player.ui.components.CrashLogsSheet
+import com.sonify.player.ui.components.DialogVolumeHostRegistry
 import com.sonify.player.ui.components.DownloadQueueSheet
 import com.sonify.player.ui.components.MiniPlayerBar
 import com.sonify.player.ui.components.OutputDeviceSheet
@@ -115,6 +119,7 @@ import com.sonify.player.ui.theme.ImmersiveBarRule
 import com.sonify.player.ui.theme.LocalHiFiColors
 import com.sonify.player.ui.theme.SystemBarsController
 import com.sonify.player.ui.theme.SystemBarsSpec
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
@@ -166,6 +171,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        volumeControlStream = AudioManager.STREAM_MUSIC
         SystemBarsController.enableEdgeToEdge(window)
         if (intent?.getBooleanExtra(HiFiPlaybackService.EXTRA_OPEN_NOW_PLAYING, false) == true) {
             openPlayerTrigger.value = System.currentTimeMillis()
@@ -222,19 +228,8 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-        val code = event.keyCode
-        if (code == KeyEvent.KEYCODE_VOLUME_UP || code == KeyEvent.KEYCODE_VOLUME_DOWN) {
-            val app = HiFiApp.from(this)
-            if (app.usbManager.isConnected && app.prefs.current.usbExclusiveEnabled) {
-                if (event.action == KeyEvent.ACTION_DOWN) {
-                    if (code == KeyEvent.KEYCODE_VOLUME_UP) {
-                        app.volumeController.stepUp(showHud = true)
-                    } else {
-                        app.volumeController.stepDown(showHud = true)
-                    }
-                }
-                return true
-            }
+        if (AppVolumeKeyHandler.handleKeyEvent(HiFiApp.from(this), event)) {
+            return true
         }
         return super.dispatchKeyEvent(event)
     }
@@ -365,6 +360,14 @@ private fun HiFiRootScreen(
         val grantedNow = checkStoragePermission(context)
         hasStoragePermission = grantedNow
         app.usbManager.refreshDevices()
+        if (app.prefs.current.usbExclusiveEnabled &&
+            !app.usbManager.isConnected &&
+            !app.usbManager.manuallyDisconnected
+        ) {
+            scope.launch(Dispatchers.IO) {
+                app.usbManager.tryAutoConnectPermitted()
+            }
+        }
         if (grantedNow && tracks.isEmpty() && !scanState.isScanning) {
             vm.startScan()
         }
@@ -696,7 +699,7 @@ private fun HiFiRootScreen(
                     onConnectDevice = { dev ->
                         scope.launch { app.usbManager.connectDevice(dev) }
                     },
-                    onDisconnectDevice = { app.usbManager.close() },
+                    onDisconnectDevice = { app.usbManager.disconnectByUser() },
                     onToggleExclusive = { enabled ->
                         scope.launch {
                             app.prefs.setUsbExclusive(enabled)
@@ -905,6 +908,7 @@ private fun HiFiRootScreen(
         // 顶层全局护耳音量悬浮 HUD
         VolumeHudOverlay(
             volumeState = volumeState,
+            enabled = !DialogVolumeHostRegistry.hasActiveDialog,
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .then(topSafeModifier),
@@ -1272,7 +1276,10 @@ private fun HiFiRootScreen(
         AlertDialog(
             onDismissRequest = libraryVm::dismissCellularDownload,
             containerColor = colors.surface1,
-            title = { Text(stringResource(R.string.playlist_cellular_title), color = colors.textPrimary) },
+            title = {
+                BindDialogVolumeControl()
+                Text(stringResource(R.string.playlist_cellular_title), color = colors.textPrimary)
+            },
             text = {
                 Text(
                     stringResource(R.string.playlist_cellular_msg, pending.size),

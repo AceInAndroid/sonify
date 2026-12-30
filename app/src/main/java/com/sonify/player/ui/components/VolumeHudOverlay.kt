@@ -59,52 +59,68 @@ import kotlinx.coroutines.delay
 fun VolumeHudOverlay(
     volumeState: VolumeHudState,
     modifier: Modifier = Modifier,
+    enabled: Boolean = true,
 ) {
-    val colors = LocalHiFiColors.current
     var visible by remember { mutableStateOf(false) }
 
     LaunchedEffect(volumeState.hudTick) {
-        if (volumeState.hudTick > 0L) {
+        val remaining = VolumeKeyDispatchLogic.computeHudRemainingMs(
+            hudTick = volumeState.hudTick,
+            nowMs = System.currentTimeMillis(),
+        )
+        if (remaining > 0L) {
             visible = true
-            delay(2200)
+            delay(remaining)
+            visible = false
+        } else {
             visible = false
         }
     }
 
     AnimatedVisibility(
-        visible = visible,
+        visible = enabled && visible,
         enter = slideInVertically(initialOffsetY = { -it }) + fadeIn(),
         exit = slideOutVertically(targetOffsetY = { -it }) + fadeOut(),
         modifier = modifier,
     ) {
-        val isMuted = volumeState.volumePercent <= 0 &&
-            volumeState.engine != EffectiveVolumeEngine.FIXED_DIRECT
-        val dbText = when {
-            volumeState.engine == EffectiveVolumeEngine.FIXED_DIRECT -> "0.0 dBFS"
-            isMuted -> stringResource(R.string.player_muted)
-            else -> "%.1f dB".format(volumeState.effectiveDb)
-        }
-        val engineLabel = stringResource(volumeState.engine.shortLabelRes)
-        val barColor = when {
-            volumeState.engine == EffectiveVolumeEngine.FIXED_DIRECT -> colors.danger
-            volumeState.hitLimit -> colors.accent
-            volumeState.engine == EffectiveVolumeEngine.HARDWARE_UAC -> colors.exclusiveGreen
-            else -> colors.accent
-        }
+        VolumeHudCard(volumeState = volumeState)
+    }
+}
 
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 10.dp)
-                .clip(RoundedCornerShape(14.dp))
-                .background(Color(0xF21C1C20))
-                .border(
-                    1.dp,
-                    if (volumeState.hitLimit) colors.accent.copy(alpha = 0.65f) else colors.hairline,
-                    RoundedCornerShape(14.dp),
-                )
-                .padding(horizontal = 14.dp, vertical = 12.dp)
-        ) {
+@Composable
+internal fun VolumeHudCard(
+    volumeState: VolumeHudState,
+    modifier: Modifier = Modifier,
+) {
+    val colors = LocalHiFiColors.current
+    val isMuted = volumeState.volumePercent <= 0 &&
+        volumeState.engine != EffectiveVolumeEngine.FIXED_DIRECT
+    val dbText = when {
+        volumeState.engine == EffectiveVolumeEngine.FIXED_DIRECT -> "0.0 dBFS"
+        isMuted -> stringResource(R.string.player_muted)
+        else -> "%.1f dB".format(volumeState.effectiveDb)
+    }
+    val engineLabel = stringResource(volumeState.engine.shortLabelRes)
+    val barColor = when {
+        volumeState.engine == EffectiveVolumeEngine.FIXED_DIRECT -> colors.danger
+        volumeState.hitLimit -> colors.accent
+        volumeState.engine == EffectiveVolumeEngine.HARDWARE_UAC -> colors.exclusiveGreen
+        else -> colors.accent
+    }
+
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 10.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .background(Color(0xF21C1C20))
+            .border(
+                1.dp,
+                if (volumeState.hitLimit) colors.accent.copy(alpha = 0.65f) else colors.hairline,
+                RoundedCornerShape(14.dp),
+            )
+            .padding(horizontal = 14.dp, vertical = 12.dp)
+    ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -178,7 +194,6 @@ fun VolumeHudOverlay(
                     color = colors.danger,
                 )
             }
-        }
     }
 }
 

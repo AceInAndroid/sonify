@@ -140,6 +140,7 @@ fun PlaylistEditorDialog(
         onDismissRequest = onDismiss,
         containerColor = colors.surface1,
         title = {
+            BindDialogVolumeControl()
             Text(
                 text = stringResource(if (isEdit) R.string.playlist_edit_title else R.string.playlist_create_title),
                 fontWeight = FontWeight.Bold,
@@ -350,6 +351,7 @@ fun AddToPlaylistSheet(
         containerColor = colors.surface1,
         contentColor = colors.textPrimary,
     ) {
+        BindDialogVolumeControl()
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -553,6 +555,7 @@ fun TrackSortSheet(
         containerColor = colors.surface1,
         contentColor = colors.textPrimary,
     ) {
+        BindDialogVolumeControl()
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -633,6 +636,7 @@ fun TrackActionSheet(
         containerColor = colors.surface1,
         contentColor = colors.textPrimary,
     ) {
+        BindDialogVolumeControl()
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -906,6 +910,7 @@ fun AddTracksPickerSheet(
         containerColor = colors.surface1,
         contentColor = colors.textPrimary,
     ) {
+        BindDialogVolumeControl()
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1076,6 +1081,7 @@ fun DownloadQueueSheet(
         containerColor = colors.surface1,
         contentColor = colors.textPrimary,
     ) {
+        BindDialogVolumeControl()
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1229,7 +1235,10 @@ fun DownloadQueueSheet(
         AlertDialog(
             onDismissRequest = { confirmClearAll = false },
             containerColor = colors.surface1,
-            title = { Text(stringResource(R.string.playlist_dl_clear_dialog_title), color = colors.textPrimary) },
+            title = {
+                BindDialogVolumeControl()
+                Text(stringResource(R.string.playlist_dl_clear_dialog_title), color = colors.textPrimary)
+            },
             text = {
                 Text(
                     stringResource(R.string.playlist_dl_clear_dialog_msg, downloadedList.size, sizeLabel),

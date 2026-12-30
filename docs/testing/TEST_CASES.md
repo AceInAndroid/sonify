@@ -200,3 +200,11 @@
 | `TC-UAC-OPT-02` | P0 | Bit-Perfect 同格式零拷贝、消费者侧 8ms 平滑音量护耳钳位与 44.1k→48k Kaiser-Sinc 重采样单测 | macOS/Linux 已安装 `clang++` | 运行 `uac_native_test` 中的 RingBuffer & Resampler 用例 | 24-bit→3B 同格式输出与输入 100% 逐字节相等；护耳 `-24dB` 硬钳位准确；44.1kHz 1kHz 正弦波重采样至 48kHz 后频偏 `< 15Hz` 且帧比精确 | C++ 宿主单测 |
 | `TC-UAC-OPT-03` | P0 | 真机 + 外置 USB DAC 实机接入、锁分层音量连拖零欠载与子包丢包统计 | `3917JR` 已连接 TANCHJIM-SPACE II 或 MOONRIVER 3 | 1. 接入 DAC 检查 `logcat -s HiFiAudio` 首次即命中标准 UAC2 `wIndex` 无 STALL<br>2. 播放无损音乐并快速反复拖动硬件音量条<br>3. 查看 USB DAC 仪表页与信号链路抽屉 | 首次探测无无谓 STALL；默认 `6U` (24ms) 在飞管线运行稳定；快速拖动音量条期间 `underruns=0`、`ringUnderruns=0`、`isoPacketErrors=0`、`fbMode=16.16` 精确锁频 | 真机 + USB DAC 实测 + 截图 |
 | `TC-UAC-OPT-04` | P0 | 切采样率/停流重启与热拔出零阻塞、零崩溃 | `3917JR` 正在 USB 独占播放 | 1. 切换不同采样率曲目或测试音（如 44.1k ↔ 48k ↔ 96k）并观察硬件音量重锁日志<br>2. 断开/重连 USB 独占与热拔出测试<br>3. 检查 `AndroidRuntime:E` / `FATAL:E` / `libc` 崩溃日志 | 切采样率后首个 URB 提交前立即重锁硬件音量无爆音；`UacStream::stop()` 单事件线程收割全部 URB 零 UAF 崩溃；热拔出自动暂停无 ANR | 真机 + USB DAC + logcat |
+
+---
+
+## 19. 全局护耳音量控制与 HUD 跨页面一致性（Global Volume Control）
+
+| 用例 ID | 优先级 | 场景 | 前置条件 | 操作步骤 | 预期结果 | 验收方式 |
+|---|---|---|---|---|---|---|
+| `TC-VOL-01` | P0 | 曲库、USB DAC、设置页、各类底部抽屉/弹窗与锁屏页按物理音量键均由应用内护耳 HUD 接管，不弹出系统音量条 | 已连接外置 USB DAC 且开启「USB 独占」，应用处于任意非播放页或打开任意 `ModalBottomSheet` / `AlertDialog` | 1. 分别停留在曲库页、USB DAC 页、设置页按物理音量 `+`/`-`/`静音` 键<br>2. 分别打开输出设备抽屉、账号管理抽屉、设置确认弹窗后再按物理音量键<br>3. 锁屏态进入 `LockScreenActivity` 按物理音量键 | 全程均由 `UsbVolumeController` 调节并仅展示 Sonify 顶部护耳音量 HUD，受护耳上限钳位；未启动播放时也能自动连接已授权 DAC；绝不弹出 Android 系统音量面板，且打开弹窗不会闪现历史过期 HUD | 单元测试 + 真机实测 + 截图 |

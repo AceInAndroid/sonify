@@ -74,6 +74,7 @@ import com.sonify.player.library.SortableTrack
 import com.sonify.player.library.TrackSortField
 import com.sonify.player.subsonic.SubsonicUri
 import com.sonify.player.ui.components.BatchSelectionBar
+import com.sonify.player.ui.components.BindDialogVolumeControl
 import com.sonify.player.ui.components.PlaylistCoverArt
 import com.sonify.player.ui.components.TrackSortSheet
 import com.sonify.player.ui.theme.AmbientColorExtractor
@@ -577,7 +578,10 @@ fun PlaylistDetailScreen(
         AlertDialog(
             onDismissRequest = { confirmDelete = false },
             containerColor = colors.surface1,
-            title = { Text(stringResource(R.string.playlist_detail_delete), color = colors.textPrimary) },
+            title = {
+                BindDialogVolumeControl()
+                Text(stringResource(R.string.playlist_detail_delete), color = colors.textPrimary)
+            },
             text = {
                 Text(
                     text = stringResource(

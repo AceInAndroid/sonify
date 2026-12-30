@@ -54,6 +54,7 @@ fun <T> SpotifyOptionSheet(
         contentColor = colors.textPrimary,
         shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
     ) {
+        BindDialogVolumeControl()
         Column(
             modifier = Modifier
                 .fillMaxWidth()

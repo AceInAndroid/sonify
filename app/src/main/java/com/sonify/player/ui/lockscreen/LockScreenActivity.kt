@@ -6,6 +6,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.media.AudioManager
 import android.os.Build
 import android.os.Bundle
 import android.view.KeyEvent
@@ -82,6 +83,7 @@ import com.sonify.player.i18n.ProvideAppLanguage
 import com.sonify.player.i18n.SonifyLocaleManager
 import com.sonify.player.playback.HiFiPlaybackService
 import com.sonify.player.ui.PlayerViewModel
+import com.sonify.player.ui.components.AppVolumeKeyHandler
 import com.sonify.player.ui.components.VinylDisc
 import com.sonify.player.ui.components.VolumeHudOverlay
 import com.sonify.player.ui.screens.CoverSquare
@@ -124,6 +126,7 @@ class LockScreenActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        volumeControlStream = AudioManager.STREAM_MUSIC
         SystemBarsController.enableEdgeToEdge(window)
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
@@ -202,19 +205,8 @@ class LockScreenActivity : ComponentActivity() {
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-        val code = event.keyCode
-        if (code == KeyEvent.KEYCODE_VOLUME_UP || code == KeyEvent.KEYCODE_VOLUME_DOWN) {
-            val app = HiFiApp.from(this)
-            if (app.usbManager.isConnected && app.prefs.current.usbExclusiveEnabled) {
-                if (event.action == KeyEvent.ACTION_DOWN) {
-                    if (code == KeyEvent.KEYCODE_VOLUME_UP) {
-                        app.volumeController.stepUp(showHud = true)
-                    } else {
-                        app.volumeController.stepDown(showHud = true)
-                    }
-                }
-                return true
-            }
+        if (AppVolumeKeyHandler.handleKeyEvent(HiFiApp.from(this), event)) {
+            return true
         }
         return super.dispatchKeyEvent(event)
     }

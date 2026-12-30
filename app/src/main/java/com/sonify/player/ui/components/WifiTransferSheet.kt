@@ -130,6 +130,7 @@ fun WifiTransferSheet(
         containerColor = colors.surface1,
         contentColor = colors.textPrimary,
     ) {
+        BindDialogVolumeControl()
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -450,7 +451,10 @@ fun WifiTransferSheet(
         AlertDialog(
             onDismissRequest = { deleteTarget = null },
             containerColor = colors.surface1,
-            title = { Text(stringResource(R.string.wifi_del_dialog_title), color = colors.textPrimary) },
+            title = {
+                BindDialogVolumeControl()
+                Text(stringResource(R.string.wifi_del_dialog_title), color = colors.textPrimary)
+            },
             text = {
                 Text(
                     text = if (hasFile) stringResource(R.string.wifi_del_dialog_msg_with_file, row.fileName)
@@ -489,7 +493,10 @@ fun WifiTransferSheet(
         AlertDialog(
             onDismissRequest = { showClearDialog = false },
             containerColor = colors.surface1,
-            title = { Text(stringResource(R.string.wifi_clear_dialog_title), color = colors.textPrimary) },
+            title = {
+                BindDialogVolumeControl()
+                Text(stringResource(R.string.wifi_clear_dialog_title), color = colors.textPrimary)
+            },
             text = {
                 Text(
                     stringResource(R.string.wifi_clear_dialog_msg),

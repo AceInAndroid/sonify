@@ -147,6 +147,7 @@ fun SubsonicAccountsSheet(
         containerColor = colors.surface1,
         contentColor = colors.textPrimary,
     ) {
+        BindDialogVolumeControl()
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -648,7 +649,10 @@ fun SubsonicAccountsSheet(
         AlertDialog(
             onDismissRequest = { confirmDelete = null },
             containerColor = colors.surface1,
-            title = { Text(stringResource(R.string.subsonic_delete_title), color = colors.textPrimary) },
+            title = {
+                BindDialogVolumeControl()
+                Text(stringResource(R.string.subsonic_delete_title), color = colors.textPrimary)
+            },
             text = {
                 Text(
                     stringResource(R.string.subsonic_delete_msg, target.name, target.username),

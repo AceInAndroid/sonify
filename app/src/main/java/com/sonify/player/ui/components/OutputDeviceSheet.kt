@@ -49,6 +49,7 @@ import com.sonify.player.audio.AudioSourceQualitySpec
 import com.sonify.player.audio.LiveAudioSourceInfo
 import com.sonify.player.data.AppSettings
 import com.sonify.player.data.TrackEntity
+import com.sonify.player.ui.components.BindDialogVolumeControl
 import com.sonify.player.ui.theme.LocalHiFiColors
 import com.sonify.player.usb.UsbConnectionState
 
@@ -83,6 +84,7 @@ fun OutputDeviceSheet(
         contentColor = colors.textPrimary,
         shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
     ) {
+        BindDialogVolumeControl()
         Column(
             modifier = Modifier
                 .fillMaxWidth()

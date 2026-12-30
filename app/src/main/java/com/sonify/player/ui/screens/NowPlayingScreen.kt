@@ -102,6 +102,7 @@ import com.sonify.player.lyrics.OnlineLyricCandidate
 import com.sonify.player.playback.AudioFocusState
 import com.sonify.player.subsonic.SubsonicUri
 import com.sonify.player.ui.LyricsUiState
+import com.sonify.player.ui.components.BindDialogVolumeControl
 import com.sonify.player.ui.PlaybackUiState
 import com.sonify.player.ui.components.ImmersiveLyricsBackdrop
 import com.sonify.player.ui.components.LyricsOverlayView
@@ -905,6 +906,7 @@ fun NowPlayingScreen(
             contentColor = colors.textPrimary,
             shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
         ) {
+            BindDialogVolumeControl()
             Column(
                 modifier = Modifier
                     .fillMaxWidth()

@@ -112,6 +112,7 @@ import com.sonify.player.data.UserPreferences
 import com.sonify.player.data.VolumeMode
 import com.sonify.player.i18n.AppLanguage
 import com.sonify.player.i18n.SonifyLocaleManager
+import com.sonify.player.ui.components.BindDialogVolumeControl
 import com.sonify.player.ui.components.ChangelogDialog
 import com.sonify.player.ui.components.LyricsSettingsPreviewCard
 import com.sonify.player.ui.components.SheetOption
@@ -1201,7 +1202,10 @@ fun SettingsScreen(
             onDismissRequest = { highVolConfirm = null },
             containerColor = colors.surface1,
             icon = { Icon(Icons.Rounded.Warning, contentDescription = null, tint = colors.danger) },
-            title = { Text(title, fontWeight = FontWeight.Bold, color = colors.danger) },
+            title = {
+                BindDialogVolumeControl()
+                Text(title, fontWeight = FontWeight.Bold, color = colors.danger)
+            },
             text = { Text(message, fontSize = 13.sp, color = colors.textSecondary) },
             confirmButton = {
                 TextButton(
@@ -1244,7 +1248,10 @@ fun SettingsScreen(
             containerColor = colors.surface1,
             titleContentColor = colors.textPrimary,
             textContentColor = colors.textSecondary,
-            title = { Text(stringResource(R.string.settings_keepalive_dialog_title), fontWeight = FontWeight.Bold) },
+            title = {
+                BindDialogVolumeControl()
+                Text(stringResource(R.string.settings_keepalive_dialog_title), fontWeight = FontWeight.Bold)
+            },
             text = {
                 Text(
                     text = stringResource(R.string.settings_keepalive_dialog_body),
@@ -1267,7 +1274,10 @@ fun SettingsScreen(
             containerColor = colors.surface1,
             titleContentColor = colors.textPrimary,
             textContentColor = colors.textSecondary,
-            title = { Text(stringResource(R.string.settings_scan_dirs), fontWeight = FontWeight.Bold) },
+            title = {
+                BindDialogVolumeControl()
+                Text(stringResource(R.string.settings_scan_dirs), fontWeight = FontWeight.Bold)
+            },
             text = {
                 Column {
                     settings.scanDirs.forEach { dir ->
@@ -1341,7 +1351,10 @@ fun SettingsScreen(
         AlertDialog(
             onDismissRequest = { showUpdateServerDialog = false },
             containerColor = colors.surface1,
-            title = { Text(stringResource(R.string.settings_debug_server_dialog_title), color = colors.textPrimary) },
+            title = {
+                BindDialogVolumeControl()
+                Text(stringResource(R.string.settings_debug_server_dialog_title), color = colors.textPrimary)
+            },
             text = {
                 Column {
                     Text(
@@ -1401,7 +1414,10 @@ fun SettingsScreen(
         AlertDialog(
             onDismissRequest = { showSimulateCrashConfirm = false },
             containerColor = colors.surface1,
-            title = { Text(stringResource(R.string.settings_debug_crash_dialog_title), color = colors.textPrimary) },
+            title = {
+                BindDialogVolumeControl()
+                Text(stringResource(R.string.settings_debug_crash_dialog_title), color = colors.textPrimary)
+            },
             text = {
                 Text(
                     stringResource(R.string.settings_debug_crash_dialog_msg),

@@ -351,7 +351,7 @@ class UsbVolumeController(
             }
         }
 
-        val nowTick = if (showHud) System.currentTimeMillis() else _state.value.hudTick
+        val nowTick = if (showHud) maxOf(System.currentTimeMillis(), _state.value.hudTick + 1L) else _state.value.hudTick
         _state.value = VolumeHudState(
             volumePercent = if (engine == EffectiveVolumeEngine.FIXED_DIRECT) 100 else clamped,
             effectiveDb = if (isMute && engine != EffectiveVolumeEngine.FIXED_DIRECT) -96.0 else appliedDb,

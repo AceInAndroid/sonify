@@ -88,6 +88,10 @@ class UsbAudioManager(
 
     val isConnected: Boolean get() = _state.value.isConnected
 
+    @Volatile
+    var manuallyDisconnected: Boolean = false
+        private set
+
     val openedDeviceName: String?
         get() = _state.value.takeIf { it.isConnected }?.deviceDisplayName
 
@@ -97,6 +101,7 @@ class UsbAudioManager(
             _state.update { it.copy(devices = list) }
             when (intent?.action) {
                 UsbManager.ACTION_USB_DEVICE_ATTACHED -> {
+                    manuallyDisconnected = false
                     appendLog(s(R.string.usb_log_attached, list.size))
                 }
 
@@ -203,6 +208,7 @@ class UsbAudioManager(
 
     /** 一键授权并打开 USB DAC */
     suspend fun connectDevice(device: UsbDevice): Result<UacInfo> {
+        manuallyDisconnected = false
         appendLog(s(R.string.usb_log_req_perm, device.productName ?: device.deviceName))
         val granted = requestPermission(device)
         if (!granted) {
@@ -212,9 +218,16 @@ class UsbAudioManager(
         return open(device)
     }
 
+    /** 用户在界面显式点击断开连接：抑制自动重连直到用户手动重连或重新插拔 */
+    fun disconnectByUser() {
+        manuallyDisconnected = true
+        close()
+    }
+
     /** 如果已存在有权限的音频设备且尚未连接，自动静默打开 */
     fun tryAutoConnectPermitted(): Boolean {
         if (isConnected) return true
+        if (manuallyDisconnected) return false
         val permitted = listAudioDevices().firstOrNull { usbManager.hasPermission(it) } ?: return false
         return open(permitted).isSuccess
     }
@@ -297,6 +310,7 @@ class UsbAudioManager(
 
         connection = conn
         openedDevice = device
+        manuallyDisconnected = false
         claimedInterfaces.clear()
         claimedInterfaces.addAll(claimed)
 

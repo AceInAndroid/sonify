@@ -142,6 +142,7 @@ fun WebDavBackupSheet(
         contentColor = colors.textPrimary,
         shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
     ) {
+        BindDialogVolumeControl()
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -521,6 +522,7 @@ fun WebDavBackupSheet(
             onDismissRequest = { pendingRestore = null },
             containerColor = colors.surface1,
             title = {
+                BindDialogVolumeControl()
                 Text(
                     text = stringResource(R.string.webdav_restore_confirm_title),
                     color = colors.textPrimary,
@@ -578,6 +580,7 @@ fun WebDavBackupSheet(
             onDismissRequest = { pendingDelete = null },
             containerColor = colors.surface1,
             title = {
+                BindDialogVolumeControl()
                 Text(
                     text = stringResource(R.string.webdav_delete_confirm_title),
                     color = colors.textPrimary,

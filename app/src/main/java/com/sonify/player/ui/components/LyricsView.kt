@@ -923,6 +923,7 @@ fun LyricsSearchSheet(
         containerColor = colors.surface1,
         contentColor = colors.textPrimary,
     ) {
+        BindDialogVolumeControl()
         Column(
             modifier = Modifier
                 .fillMaxWidth()

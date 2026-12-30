@@ -113,6 +113,7 @@ fun UpdateDialog(
         titleContentColor = colors.textPrimary,
         textContentColor = colors.textSecondary,
         title = {
+            BindDialogVolumeControl()
             Row(verticalAlignment = Alignment.CenterVertically) {
                 val (icon, tint, headingRes) = when {
                     isForced && state is UpdateState.ReadyToInstall ->
@@ -450,6 +451,7 @@ fun ChangelogDialog(
         titleContentColor = colors.textPrimary,
         textContentColor = colors.textSecondary,
         title = {
+            BindDialogVolumeControl()
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Rounded.History, contentDescription = null, tint = colors.accent, modifier = Modifier.size(21.dp))
                 Spacer(Modifier.width(8.dp))
