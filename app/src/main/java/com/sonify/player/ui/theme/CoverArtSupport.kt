@@ -60,6 +60,7 @@ object CoverArtSupport {
         repo: SubsonicRepository,
         coverUri: String,
         size: Int = 600,
+        execute: (okhttp3.Call) -> okhttp3.Response = { it.execute() },
     ): File? {
         val ref = SubsonicUri.parseCoverUri(coverUri) ?: return null
         val target = cacheFileFor(context, ref.serverId, ref.coverArtId)
@@ -71,7 +72,7 @@ object CoverArtSupport {
 
         val url = SubsonicAuth.buildCoverArtUrl(creds, ref.coverArtId, size)
         val bytes = runCatching {
-            repo.client.fetchBinarySync(url, creds.allowSelfSignedTls)
+            repo.client.fetchBinarySync(url, creds.allowSelfSignedTls, execute)
         }.getOrNull() ?: return null
         if (bytes.isEmpty()) return null
 

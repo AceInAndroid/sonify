@@ -10,6 +10,14 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 
 class DownloadPathHelperTest {
+    @Test fun remoteIdentitySeparatesDiscsAndServersWithinFileLimit() {
+        fun path(key: String) = DownloadPathHelper.buildRelativePath("A", "B", 1, "音".repeat(80), "flac", key)
+        val a = path("server1/song1")
+        assertEquals(a, path("server1/song1"))
+        assertFalse(a == path("server2/song1"))
+        assertFalse(a == path("server1/song2"))
+        assertFalse(a.substringAfterLast('/').toByteArray().size > 255)
+    }
 
     @Test
     fun sanitizeSegment_stripsIllegalCharsAndTraversal() {

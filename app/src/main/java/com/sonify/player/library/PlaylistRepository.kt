@@ -2,6 +2,7 @@ package com.sonify.player.library
 
 import android.content.Context
 import android.net.Uri
+import androidx.room.withTransaction
 import androidx.annotation.StringRes
 import com.sonify.player.HiFiApp
 import com.sonify.player.R
@@ -174,10 +175,13 @@ class PlaylistRepository(
     }
 
     suspend fun deletePlaylist(playlistId: Long) = withContext(Dispatchers.IO) {
-        val existing = playlistDao.findPlaylistById(playlistId)
-        PlaylistCoverHelper.deleteCoverFile(existing?.customCoverPath)
-        playlistDao.deleteAllItemsForPlaylist(playlistId)
-        playlistDao.deletePlaylistById(playlistId)
+        val oldCover = db.withTransaction {
+            val cover = playlistDao.findPlaylistById(playlistId)?.customCoverPath
+            playlistDao.deleteAllItemsForPlaylist(playlistId)
+            playlistDao.deletePlaylistById(playlistId)
+            cover
+        }
+        PlaylistCoverHelper.deleteCoverFile(oldCover)
     }
 
     suspend fun addTracksToPlaylist(

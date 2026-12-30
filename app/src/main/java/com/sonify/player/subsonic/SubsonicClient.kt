@@ -215,13 +215,14 @@ class SubsonicClient {
         return null
     }
 
-    fun fetchBinarySync(url: HttpUrl, allowSelfSignedTls: Boolean): ByteArray? {
+    fun fetchBinarySync(url: HttpUrl, allowSelfSignedTls: Boolean,
+                        execute: (okhttp3.Call) -> okhttp3.Response = { it.execute() }): ByteArray? {
         val req = Request.Builder()
             .url(url)
             .header("User-Agent", "Sonify-Android/0.2")
             .get()
             .build()
-        return httpClientFor(allowSelfSignedTls).newCall(req).execute().use { resp ->
+        return execute(httpClientFor(allowSelfSignedTls).newCall(req)).use { resp ->
             if (!resp.isSuccessful) return null
             val ct = resp.header("Content-Type").orEmpty()
             // 服务端报错可能返回 JSON/XML 文本，避免当图片解码

@@ -133,10 +133,36 @@ void stop_and_release() {
     set_pcm_src(nullptr);
 }
 
-// 必须在持有 gDeviceLock 时调用：切 alt/rate 后立刻重锁硬件音量，防部分 DAC 固件自动复位 0dB 炸耳
+// gPcmSrcLock protects the current ticket and fallback. Lock order: device -> PCM.
+// Never hold the PCM lock across USB I/O; UI can supersede a pending request.
+jlong volumeSession = 0, volumeRequest = 0;
+double fallbackDb = -96, fallbackMax = -96;
+bool fallbackMute = true;
+
+void apply_gain_locked(bool confirmed) {
+    gSwVolDb = confirmed ? 0 : fallbackDb;
+    gSwMaxDb = confirmed ? 0 : fallbackMax;
+    gSwVolMute = fallbackMute;
+    if (gPcmSrc) gPcmSrc->setVolumeDb(gSwVolDb, gSwVolMute, gSwMaxDb);
+}
+
+void reset_volume(jlong session) {
+    std::lock_guard<std::mutex> lk(gPcmSrcLock);
+    volumeSession = session;
+    volumeRequest = 0;
+    fallbackDb = fallbackMax = -96;
+    fallbackMute = true;
+    apply_gain_locked(false);
+    gHwVolValid = false;
+}
+
+// Called under gDeviceLock before starting a new stream.
 void relock_hardware_volume_if_needed() {
-    if (gHandle && gInfo.hwVol.supported && gHwVolValid) {
-        uac_set_hardware_volume_db(gHandle, &gInfo, gHwVolDb, gHwVolMute);
+    if (gHandle && gInfo.hwVol.supported && gHwVolValid &&
+        !uac_set_hardware_volume_db(gHandle, &gInfo, gHwVolDb, gHwVolMute)) {
+        std::lock_guard<std::mutex> lk(gPcmSrcLock);
+        apply_gain_locked(false);
+        gHwVolValid = false;
     }
 }
 
@@ -145,7 +171,7 @@ void relock_hardware_volume_if_needed() {
 extern "C" {
 
 JNIEXPORT jstring JNICALL
-Java_com_sonify_player_usb_UsbAudioNative_nativeOpen(JNIEnv *env, jclass, jint fd) {
+Java_com_sonify_player_usb_UsbAudioNative_nativeOpen(JNIEnv *env, jclass, jint fd, jlong session) {
     std::lock_guard<std::mutex> lk(gDeviceLock);
 
     if (gHandle) {
@@ -158,7 +184,7 @@ Java_com_sonify_player_usb_UsbAudioNative_nativeOpen(JNIEnv *env, jclass, jint f
         close(gWrappedFd);
         gWrappedFd = -1;
     }
-    gHwVolValid = false;
+    reset_volume(session);
 
     if (fd < 0) return to_jstring(env, "ERROR: fd 无效");
     if (!ensure_ctx()) return to_jstring(env, "ERROR: libusb 初始化失败");
@@ -421,29 +447,34 @@ Java_com_sonify_player_usb_UsbAudioNative_nativeGetHardwareVolumeRange(JNIEnv *e
 
 JNIEXPORT jboolean JNICALL
 Java_com_sonify_player_usb_UsbAudioNative_nativeSetHardwareVolumeDb(JNIEnv *, jclass,
-                                                                  jfloat db, jboolean mute) {
-    std::lock_guard<std::mutex> lk(gDeviceLock);
-    gHwVolDb    = (double)db;
-    gHwVolMute  = (mute == JNI_TRUE);
-    gHwVolValid = true;
+        jlong session, jlong request, jfloat db, jboolean mute, jboolean autoMode) {
+    std::lock_guard<std::mutex> device(gDeviceLock);
     if (!gHandle || !gInfo.hwVol.supported) return JNI_FALSE;
-    return uac_set_hardware_volume_db(gHandle, &gInfo, (double)db, mute == JNI_TRUE)
-           ? JNI_TRUE : JNI_FALSE;
+    {
+        std::lock_guard<std::mutex> pcm(gPcmSrcLock);
+        if (!session || session != volumeSession || request != volumeRequest) return JNI_FALSE;
+    }
+    gHwVolValid = false;
+    if (!uac_set_hardware_volume_db(gHandle, &gInfo, db, mute)) return JNI_FALSE;
+    std::lock_guard<std::mutex> pcm(gPcmSrcLock);
+    if (session != volumeSession || request != volumeRequest) return JNI_FALSE;
+    gHwVolDb = db;
+    gHwVolMute = mute;
+    gHwVolValid = true;
+    if (autoMode) apply_gain_locked(true);
+    return JNI_TRUE;
 }
 
 JNIEXPORT void JNICALL
 Java_com_sonify_player_usb_UsbAudioNative_nativeSetSoftwareVolumeDb(JNIEnv *, jclass,
-                                                                  jfloat db, jboolean mute,
-                                                                  jfloat maxDb) {
-    std::shared_ptr<PcmRingBufferSource> src;
-    {
-        std::lock_guard<std::mutex> lk(gPcmSrcLock);
-        gSwVolDb   = (double)db;
-        gSwVolMute = (mute == JNI_TRUE);
-        gSwMaxDb   = (double)maxDb;
-        src = gPcmSrc;
-    }
-    if (src) src->setVolumeDb((double)db, mute == JNI_TRUE, (double)maxDb);
+        jlong session, jlong request, jfloat db, jboolean mute, jfloat maxDb) {
+    std::lock_guard<std::mutex> pcm(gPcmSrcLock);
+    if (!session || session != volumeSession || request <= volumeRequest) return;
+    volumeRequest = request;
+    fallbackDb = db;
+    fallbackMax = maxDb;
+    fallbackMute = mute;
+    apply_gain_locked(false);
 }
 
 JNIEXPORT void JNICALL
@@ -494,7 +525,7 @@ Java_com_sonify_player_usb_UsbAudioNative_nativeClose(JNIEnv *, jclass) {
     }
     gAlt = StreamAlt{};
     gRate = 0;
-    gHwVolValid = false;
+    reset_volume(0);
     LOGI("设备已关闭");
 }
 

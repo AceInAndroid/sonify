@@ -7,6 +7,21 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class UsbVolumeControllerTest {
+    @Test fun delayedFailureMuteAndReconnectNeverReleaseStaleGain() {
+        val gate = com.sonify.player.usb.VolumeRequests()
+        val first = gate.next(1)
+        assertFalse(gate.confirm(first, false))
+        val mute = gate.next(1)
+        assertFalse(gate.confirm(first, true))
+        assertTrue(gate.confirm(mute, true))
+        gate.next(0)
+        assertFalse(gate.confirm(mute, true))
+        val replug = gate.next(2)
+        assertFalse(gate.confirm(mute, true))
+        assertTrue(gate.confirm(replug, true))
+        gate.next(3)
+        assertFalse(gate.confirm(replug, true))
+    }
 
     @Test
     fun percentToDb_mapsLogScaleCorrectly() {

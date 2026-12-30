@@ -51,12 +51,22 @@ object DownloadPathHelper {
         trackNumber: Int,
         title: String,
         extension: String,
+        remotePath: String = "",
     ): String {
         val safeArtist = sanitizeSegment(artist, "Unknown Artist")
         val safeAlbum = sanitizeSegment(album, "Unknown Album")
         val safeTitle = sanitizeSegment(title, "Track")
         val prefix = if (trackNumber in 1..999) "%02d - ".format(trackNumber) else ""
         val ext = sanitizeSegment(extension, "flac").lowercase()
-        return "$safeArtist/$safeAlbum/$prefix$safeTitle.$ext"
+        val suffix = if (remotePath.isEmpty()) "" else {
+            val digest = java.security.MessageDigest.getInstance("SHA-256").digest(remotePath.toByteArray())
+            digest.take(16).joinToString("", prefix = " - ") { "%02x".format(it) }
+        }
+        val budget = 255 - "$prefix$suffix.$ext".toByteArray().size
+        var name = safeTitle
+        while (name.toByteArray().size > budget && name.isNotEmpty()) {
+            name = name.take(name.offsetByCodePoints(name.length, -1))
+        }
+        return "$safeArtist/$safeAlbum/$prefix$name$suffix.$ext"
     }
 }

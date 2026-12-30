@@ -1255,7 +1255,7 @@ bool uac_set_hardware_volume_db(libusb_device_handle *handle, UacDeviceInfo *inf
     if (fv.hasMaster) {
         uint16_t wVal = (uint16_t)((UAC_FU_VOLUME_CONTROL << 8) | 0);
         int r = libusb_control_transfer(handle, 0x21, setCurReq, wVal, wIdx, data, 2, 800);
-        if (r < 0) {
+        if (r != 2) {
             LOGW("硬件音量 SET_CUR(master) 失败: %s", libusb_strerror((libusb_error)r));
             allOk = false;
         }
@@ -1263,7 +1263,7 @@ bool uac_set_hardware_volume_db(libusb_device_handle *handle, UacDeviceInfo *inf
         for (int ch : fv.channels) {
             uint16_t wVal = (uint16_t)((UAC_FU_VOLUME_CONTROL << 8) | (ch & 0xFF));
             int r = libusb_control_transfer(handle, 0x21, setCurReq, wVal, wIdx, data, 2, 800);
-            if (r < 0) {
+            if (r != 2) {
                 LOGW("硬件音量 SET_CUR(ch=%d) 失败: %s", ch, libusb_strerror((libusb_error)r));
                 allOk = false;
             }
@@ -1271,7 +1271,7 @@ bool uac_set_hardware_volume_db(libusb_device_handle *handle, UacDeviceInfo *inf
     }
 
     // 若要取消静音，务必先写好安全音量再解除硬件静音（防瞬间满幅爆音）
-    if (!mute) {
+    if (!mute && allOk) {
         send_hardware_mute(handle, *info, wIdx, setCurReq, false);
     }
 

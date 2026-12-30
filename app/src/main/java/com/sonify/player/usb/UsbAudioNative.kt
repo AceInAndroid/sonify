@@ -55,7 +55,7 @@ object UsbAudioNative {
     }
 
     @JvmStatic
-    external fun nativeOpen(fd: Int): String
+    external fun nativeOpen(fd: Int, session: Long): String
 
     @JvmStatic
     external fun nativeSupportedRates(): String
@@ -111,10 +111,10 @@ object UsbAudioNative {
     external fun nativeGetHardwareVolumeRange(outDb: FloatArray): Boolean
 
     @JvmStatic
-    external fun nativeSetHardwareVolumeDb(db: Float, mute: Boolean): Boolean
+    external fun nativeSetHardwareVolumeDb(session: Long, request: Long, db: Float, mute: Boolean, auto: Boolean): Boolean
 
     @JvmStatic
-    external fun nativeSetSoftwareVolumeDb(db: Float, mute: Boolean, maxDb: Float)
+    external fun nativeSetSoftwareVolumeDb(session: Long, request: Long, db: Float, mute: Boolean, maxDb: Float)
 
     @JvmStatic
     external fun nativeSetEos()

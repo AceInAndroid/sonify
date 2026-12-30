@@ -23,7 +23,10 @@ import com.sonify.player.ui.theme.CoverArtSupport
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -95,7 +98,8 @@ class SonifyDownloadManager(
         return if (args.isEmpty()) ctx.getString(id) else ctx.getString(id, *args)
     }
     private val downloadedDao = db.downloadedTrackDao()
-    private val activeJobs = ConcurrentHashMap<String, Job>()
+    private val jobs = DownloadJobs(scope)
+    private val deleteLock = Mutex()
     private val localPathCache = ConcurrentHashMap<String, String>()
 
     val downloadedList: StateFlow<List<DownloadedTrackEntity>> = downloadedDao.observeAll()
@@ -153,21 +157,20 @@ class SonifyDownloadManager(
 
         var queued = 0
         for (track in toDownload) {
-            if (activeJobs.containsKey(track.path)) continue
-            queued++
-            upsertTask(DownloadTaskItem(track = track, status = DownloadTaskStatus.QUEUED))
-            val job = scope.launch {
+            val started = jobs.start(track.path, queued = { upsertTask(DownloadTaskItem(track)) }) {
                 try {
-                    semaphore.withPermit {
-                        executeDownload(track)
+                    semaphore.withPermit { executeDownload(track) }
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (e: Exception) {
+                    owned {
+                        updateTask(track.path) {
+                            it.copy(status = DownloadTaskStatus.FAILED, error = e.message ?: s(R.string.playlist_dl_failed))
+                        }
                     }
-                } catch (_: CancellationException) {
-                    removeTask(track.path)
-                } finally {
-                    activeJobs.remove(track.path)
                 }
             }
-            activeJobs[track.path] = job
+            if (started) queued++
         }
         return EnqueueDownloadResult.Started(queued, skippedDone, skippedLocal)
     }
@@ -177,17 +180,11 @@ class SonifyDownloadManager(
         enqueueTracks(listOf(existing.track), allowCellularOverride = true)
     }
 
-    fun cancelTask(remotePath: String) {
-        activeJobs.remove(remotePath)?.cancel()
-        removeTask(remotePath)
-    }
+    fun cancelTask(remotePath: String) = jobs.cancel(remotePath, ::removeTask)
 
     fun cancelAll() {
-        val keys = activeJobs.keys.toList()
-        keys.forEach { activeJobs.remove(it)?.cancel() }
-        _queueState.update { st ->
-            st.copy(tasks = st.tasks.filter { it.status == DownloadTaskStatus.COMPLETED })
-        }
+        jobs.cancel(onRemove = ::removeTask)
+        _queueState.update { st -> st.copy(tasks = st.tasks.filterNot { it.status == DownloadTaskStatus.FAILED }) }
     }
 
     fun clearFinishedTasks() {
@@ -197,28 +194,38 @@ class SonifyDownloadManager(
     }
 
     suspend fun deleteDownloadedTrack(remotePath: String) = withContext(Dispatchers.IO) {
-        val entity = downloadedDao.findByRemotePath(remotePath)
-        if (entity != null) {
-            runCatching { File(entity.localFilePath).delete() }
-            db.trackDao().deleteByPaths(listOf(entity.localFilePath))
-            downloadedDao.deleteByRemotePath(remotePath)
-            localPathCache.remove(remotePath)
+        deleteLock.withLock {
+            jobs.drain(remotePath, ::removeTask) {
+                val entity = downloadedDao.findByRemotePath(remotePath)
+                if (entity != null) {
+                    // Old versions could register several remote tracks against one file.
+                    if (downloadedDao.getAll().none { it.remotePath != remotePath && it.localFilePath == entity.localFilePath }) {
+                        File(entity.localFilePath).delete()
+                        db.trackDao().deleteByPaths(listOf(entity.localFilePath))
+                    }
+                    downloadedDao.deleteByRemotePath(remotePath)
+                    localPathCache.remove(remotePath)
+                }
+                removeTask(remotePath)
+            }
         }
-        removeTask(remotePath)
     }
 
     suspend fun deleteAllDownloads() = withContext(Dispatchers.IO) {
-        cancelAll()
-        val all = downloadedDao.getAll()
-        val localPaths = all.map { it.localFilePath }
-        all.forEach { runCatching { File(it.localFilePath).delete() } }
-        if (localPaths.isNotEmpty()) db.trackDao().deleteByPaths(localPaths)
-        downloadedDao.deleteAll()
-        localPathCache.clear()
-        _queueState.value = DownloadQueueState()
+        deleteLock.withLock {
+            jobs.drain(null, ::removeTask) {
+                val all = downloadedDao.getAll()
+                val localPaths = all.map { it.localFilePath }
+                all.forEach { runCatching { File(it.localFilePath).delete() } }
+                if (localPaths.isNotEmpty()) db.trackDao().deleteByPaths(localPaths)
+                downloadedDao.deleteAll()
+                localPathCache.clear()
+                _queueState.value = DownloadQueueState()
+            }
+        }
     }
 
-    private suspend fun executeDownload(track: TrackEntity) {
+    private suspend fun DownloadJobs.Attempt.executeDownload(track: TrackEntity) {
         val ref = SubsonicUri.parseTrackUri(track.path)
             ?: throw IOException(s(R.string.err_dl_invalid_uri))
         val creds = subsonicRepo.getCredentials(ref.serverId)
@@ -227,27 +234,26 @@ class SonifyDownloadManager(
         val quality = prefs.current.downloadQuality
         val client = subsonicRepo.client.httpClientFor(creds.allowSelfSignedTls)
 
-        updateTask(track.path) { it.copy(status = DownloadTaskStatus.DOWNLOADING, error = null) }
+        owned { updateTask(track.path) { it.copy(status = DownloadTaskStatus.DOWNLOADING, error = null) } }
 
         val primaryUrl = SubsonicAuth.buildDownloadUrl(creds, ref.songId, quality)
         val fallbackUrl = if (quality == StreamQuality.RAW) {
             SubsonicAuth.buildStreamUrl(creds, ref.songId, StreamQuality.RAW)
         } else null
 
-        var targetFile: File? = null
         var partFile: File? = null
 
         try {
-            var response = client.newCall(
+            var response = execute(client.newCall(
                 Request.Builder().url(primaryUrl).header("User-Agent", "Sonify-Android/0.2").get().build()
-            ).execute()
+            ))
 
             val ctFirst = response.header("Content-Type").orEmpty()
             if ((!response.isSuccessful || ctFirst.contains("json", true) || ctFirst.contains("xml", true)) && fallbackUrl != null) {
                 response.close()
-                response = client.newCall(
+                response = execute(client.newCall(
                     Request.Builder().url(fallbackUrl).header("User-Agent", "Sonify-Android/0.2").get().build()
-                ).execute()
+                ))
             }
 
             response.use { resp ->
@@ -268,13 +274,13 @@ class SonifyDownloadManager(
                     trackNumber = track.trackNumber,
                     title = track.title,
                     extension = ext,
+                    remotePath = track.path,
                 )
 
                 val rootDir = resolveDownloadRootDir()
                 val dest = File(rootDir, relPath)
                 dest.parentFile?.mkdirs()
-                val part = File(dest.parentFile, "${dest.name}.part")
-                targetFile = dest
+                val part = File.createTempFile("sonify-", ".part", dest.parentFile)
                 partFile = part
 
                 val buf = ByteArray(64 * 1024)
@@ -283,6 +289,7 @@ class SonifyDownloadManager(
                 body.byteStream().use { input ->
                     FileOutputStream(part).use { out ->
                         while (true) {
+                            currentCoroutineContext().ensureActive()
                             val read = input.read(buf)
                             if (read <= 0) break
                             out.write(buf, 0, read)
@@ -290,9 +297,7 @@ class SonifyDownloadManager(
                             val now = System.currentTimeMillis()
                             if (now - lastReportMs >= 160L) {
                                 lastReportMs = now
-                                updateTask(track.path) {
-                                    it.copy(bytesDownloaded = copied, totalBytes = totalBytes)
-                                }
+                                owned { updateTask(track.path) { it.copy(bytesDownloaded = copied, totalBytes = totalBytes) } }
                             }
                         }
                         out.fd.sync()
@@ -300,16 +305,12 @@ class SonifyDownloadManager(
                 }
 
                 if (copied <= 0L) throw IOException(s(R.string.err_dl_empty_file))
-                if (dest.exists()) dest.delete()
-                if (!part.renameTo(dest)) {
-                    part.copyTo(dest, overwrite = true)
-                    part.delete()
-                }
+                currentCoroutineContext().ensureActive()
 
                 // 同步缓存封面图到本地，确保断网也能展示封面与氛围色
                 val localCover = track.coverPath?.let { cp ->
                     if (SubsonicUri.isCoverUri(cp)) {
-                        CoverArtSupport.fetchCoverFileSync(context, subsonicRepo, cp, 600)?.absolutePath
+                        CoverArtSupport.fetchCoverFileSync(context, subsonicRepo, cp, 600, ::execute)?.absolutePath
                     } else cp
                 }
 
@@ -331,11 +332,18 @@ class SonifyDownloadManager(
                     channels = track.channels,
                     bitrateKbps = track.bitrateKbps,
                     format = ext.uppercase(),
-                    fileSize = dest.length(),
+                    fileSize = copied,
                     quality = quality.name,
                     downloadedAt = System.currentTimeMillis(),
                 )
-                downloadedDao.upsert(entity)
+                beginPublish()
+                if (dest.exists() || !part.renameTo(dest)) throw IOException(s(R.string.playlist_dl_failed))
+                try {
+                    downloadedDao.upsert(entity)
+                } catch (e: Exception) {
+                    dest.delete()
+                    throw e
+                }
                 localPathCache[track.path] = dest.absolutePath
 
                 // 若下载至公开 Music 目录，同步解析并纳入本地音乐库，便于本地模式与系统管理器立即可见
@@ -364,16 +372,8 @@ class SonifyDownloadManager(
                 }
                 Log.i(TAG, "下载完成: ${track.title} -> ${dest.absolutePath} (${dest.length()} bytes)")
             }
-        } catch (ce: CancellationException) {
-            runCatching { partFile?.delete() }
-            throw ce
-        } catch (e: Exception) {
-            runCatching { partFile?.delete() }
-            if (targetFile?.length() == 0L) runCatching { targetFile?.delete() }
-            Log.w(TAG, "下载失败 ${track.title}: ${e.message}")
-            updateTask(track.path) {
-                it.copy(status = DownloadTaskStatus.FAILED, error = e.message ?: s(R.string.playlist_dl_failed))
-            }
+        } finally {
+            partFile?.delete()
         }
     }
 

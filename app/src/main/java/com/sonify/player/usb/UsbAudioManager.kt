@@ -287,7 +287,8 @@ class UsbAudioManager(
             return Result.failure(IOException("getFileDescriptor -> $fd"))
         }
 
-        val json = UsbAudioNative.nativeOpen(fd)
+        val session = nextSession.incrementAndGet()
+        val json = UsbAudioNative.nativeOpen(fd, session)
         if (json.startsWith("ERROR")) {
             claimed.forEach { runCatching { conn.releaseInterface(it) } }
             conn.close()
@@ -321,6 +322,7 @@ class UsbAudioManager(
         val hasHwVol = UsbAudioNative.nativeHasHardwareVolume() &&
             UsbAudioNative.nativeGetHardwareVolumeRange(hwRange)
         volumeController.onUsbDeviceOpened(
+            session = session,
             deviceKey = devKey,
             deviceName = devLabel,
             hwVolSupported = hasHwVol,
@@ -375,6 +377,7 @@ class UsbAudioManager(
     }
 
     companion object {
+        private val nextSession = java.util.concurrent.atomic.AtomicLong()
         private const val TAG = "HiFiUsb"
     }
 }
